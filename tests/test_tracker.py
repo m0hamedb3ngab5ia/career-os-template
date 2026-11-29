@@ -398,7 +398,8 @@ def test_flush_while_still_locked_keeps_every_queued_op_in_order(tmp_path: Path,
     assert tr.flush_pending() == 3
     assert tr.pending_count() == 0 and not tr.pending_path.exists()
     assert tr.get_job("q1")["Status"] == "queued"
-    assert [i["ID"] for i in tr.list_action_items()] == ["a1"]
+    items = tr.list_action_items()  # the replayed "queued" also raises the connections-screenshot reminder
+    assert [i["ID"] for i in items if "connections work here" not in str(i["What to do"])] == ["a1"]
 
 
 def test_flush_partial_progress_keeps_unreplayed_tail(tmp_path: Path, monkeypatch):
@@ -525,3 +526,28 @@ def test_resume_link_never_overwrites_an_explicit_resume_version(tmp_path: Path)
     hdr = {c.value: c.column for c in ws[1]}
     cell = ws.cell(row=2, column=hdr["ResumeVersion"])
     assert cell.value == "swe_backend-v3" and cell.hyperlink is None
+
+
+def test_connections_screenshot_reminder_once_per_company(tmp_path: Path):
+    """Queued/prepared/needs_review/applied job -> one phone Action Item asking for the LinkedIn
+    'connections work here' screenshot, once per company (open or done), never for earlier statuses."""
+    tr = Tracker(path=tmp_path / "JobTracker.xlsx")
+    tr.init()
+    for jid, co in (("j1", "Acme"), ("j2", "acme"), ("j3", "Beta")):
+        tr.upsert_job(TrackerRow(job_id=jid, company=co, role="SWE", status="found"))
+
+    def reminders():
+        return [i for i in tr.list_action_items(open_only=False) if "connections work here" in str(i.get("What to do"))]
+
+    tr.set_status("j1", "scored")
+    assert reminders() == []
+    tr.set_status("j1", "queued")
+    tr.set_status("j1", "applied")
+    tr.set_status("j2", "queued")          # same company, other case: no second item
+    (r,) = reminders()
+    assert r["Company"] == "Acme" and r["Needs"] == "phone" and r["Type"] == "referral"
+    tr.mark_action_done(r["ID"])
+    tr.set_status("j2", "applied")         # done counts too: screenshot once per company
+    assert len(reminders()) == 1
+    tr.set_status("j3", "needs_review")
+    assert sorted(i["Company"] for i in reminders()) == ["Acme", "Beta"]
