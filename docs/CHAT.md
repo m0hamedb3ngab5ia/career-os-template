@@ -28,6 +28,7 @@ The web UI (`careeros ui`) is a read-only dashboard: **Today** and **Jobs** (tab
 | Send my outreach | `careeros outreach kit`: paste its markdown in chat (links + copy blocks); "sent X" → `careeros outreach sent <id> --contact X` |
 | Referrals (who do I know at these companies?) | download LinkedIn's export (csv or zip) to ~/Downloads, "import my network" → `careeros network import` (finds it); `careeros network match`; `/today` lists them; `/draft-outreach <id>` drafts the ask |
 | Writing samples (Profile) | put files in `profile/voice/samples/`, run `/learn-voice` |
+| Writing standards | correct any draft in chat; `/writing-standard` turns corrections into a standard you approve (runs by itself before drafting) |
 | Component kit, onboarding Tour | say "set me up" (`/onboard`), or read `docs/GETTING_STARTED.md` |
 | Add a job from a screenshot | send a screenshot of a posting: `/add-job` (finds URL, adds, prepares, stages, drafts outreach, then one approval list) |
 | Add companies / job sources | "add <company>": `careeros company find-board "<name>"`; "job alerts": `/job-alerts` (LinkedIn alert emails → boards) |
