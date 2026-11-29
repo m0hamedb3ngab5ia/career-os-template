@@ -2,7 +2,8 @@
 
 Read before drafting any answer, cover letter, email, LinkedIn note or follow-up. It holds what every genre shares.
 The candidate's genre standard (`profile/voice/<genre>_standard.md`, built by the `writing-standard` skill) holds
-what is theirs: fixed lines, approved wording, tone numbers. Where they disagree, the standard wins.
+what is theirs: fixed lines, approved wording, tone numbers. Where they disagree, an approved standard wins
+(a `proposed` one is not used yet).
 
 ## 1. Fill the variables first (write them down before the first sentence)
 
@@ -72,5 +73,6 @@ the ask. LinkedIn message: the email shape at half length.
    ask). Only then write the prose.
 2. Reader check, as the stranger in the Audience row: does sentence 1 tell me what this is and answer my
    question? Does every later sentence support it? Is there a jump with no introduction?
-3. Voice: `voice-measure --check <measure_as>` when available; fix each drift line.
+3. Voice: write the text alone to a scratch file and run `voice-measure --check <measure_as> <file>` when the tool
+   exists; fix each drift line and re-check once.
 4. Length, format and hard gates (`config/qa.yaml`).

@@ -1,5 +1,10 @@
 # Outreach email standard (default)
 
+status: approved
+updated: 2026-11-28
+measure_as: email
+sources: default shipped with career-os
+
 The single source of truth for the shape, tone and wording of every outreach email (cold and after-applying).
 `careeros init` copies this default to `profile/voice/email_standard.md`; the candidate edits that copy. Nothing
 else defines email tone (the draft-outreach skill, `cold_email.md` and `post_apply_outreach.md` point here).

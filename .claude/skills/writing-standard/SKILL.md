@@ -35,8 +35,12 @@ then so-what, return to the thesis); a standard only adds or narrows, never drop
 ## When it runs (nobody has to remember it)
 
 - **Before drafting:** each writing skill reads its genre's standard. Missing, or `status: proposed` with nothing
-  approved yet → that skill runs `build <genre>` first (proposal + Action Item), then drafts from the proposal
-  and keeps the draft `needs_review`.
+  approved yet → that skill runs `build <genre>` first (proposal + Action Item), then drafts from the rules it
+  used before (its own skill text, `style_guide.md`) plus the shared algorithm. Never draft from a proposal:
+  only `status: approved` text reaches an employer. A standard with no header block (an `email_standard.md`
+  made before this skill) counts as approved; add the header on its next update.
+  A shipped default (`sources: default ...`) counts as approved until the candidate has feedback or an edit
+  pair for that genre; then run `build <genre>` to replace it with their own.
 - **New edits:** a writing skill that finds an edit pair (below) dated after the standard's `updated:` runs
   `update <genre>` before drafting.
 - **The candidate corrects drafted text in chat** ("too formal", "I wouldn't say that", a rewritten version):
@@ -97,7 +101,8 @@ files stay in the private `profile/voice/`.
 ## 5. Every draft afterwards
 
 The drafting skill copies fixed lines, fills slots, then:
-1. `voice-measure --check <measure_as> <draft file>` when the tool exists (`command -v voice-measure` or
+1. Write the draft text (body only, no frontmatter) to a scratch file, then
+   `voice-measure --check <measure_as> <that file>` when the tool exists (`command -v voice-measure` or
    `~/.claude/bin/voice-measure`); fix each drift line and re-check once. Without the tool, compare sentence
    length and contractions with the standard's tone rules by hand.
 2. Runs the standard's reader check.

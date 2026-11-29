@@ -36,14 +36,17 @@ letter and resume tell the same story.
    "Cover letter" algorithm: introduction with a thesis naming the 1-2 qualifications, one body paragraph per
    qualification, a close that returns to the thesis). Then `profile/voice/cover_letter_standard.md` in full;
    missing, still `proposed` with nothing approved, or older than a newer letter edit pair → run the
-   `writing-standard` skill for `cover_letter` first. The standard wins over the style guide below. Before
-   writing the file, run the algorithm's step 4 (reader check, `voice-measure --check <measure_as>`).
+   `writing-standard` skill for `cover_letter` first. An approved standard wins over the style guide below; a
+   `proposed` one is not used yet. Before writing the file, run the algorithm's step 4 (reader check,
+   `voice-measure --check <measure_as> <file>` on the letter body).
 3. `profile/voice/style_guide.md`: its `## Letter settings` (Greeting, Sign-off, Length, Close variants),
    Rules, Cover-letter skeleton, and `## Learned` if filled; and every file in `profile/voice/samples/`.
    If `samples/` is empty, the letter is `voice_verified: false`.
    Also every file in `profile/voice/examples/` if present: approved reference letters. Copy their quality,
    structure and density, never their content (experiences, technologies, themes). When the style guide
    describes a letter structure or evidence-selection method, it overrides the defaults in steps 3-4 below.
+   Order when they disagree: `cover_letter_standard.md` > style guide / examples > the algorithm's defaults. None
+   of them drops the algorithm's thesis-first introduction or its one-qualification-per-paragraph body.
    Previous closes: the `close_variant` frontmatter of every `data/jobs/*/cover_letter.md` (note the most
    recent one by `date`, and every one whose `company` is this company).
 4. `templates/cover_letter/skeleton.md` if present (frontmatter keys expected by its renderer).

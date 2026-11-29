@@ -56,7 +56,8 @@ table for this question (write them in your scratch notes), then the "Applicatio
 thesis that answers the literal question, evidence, then the so-what. Then read `profile/voice/answers_standard.md`
 in full; missing, still `proposed` with nothing approved, or older than a newer answer edit pair → run the
 `writing-standard` skill for `answers` first. The standard owns tone and wording and wins over the voice lines
-below. After drafting, run the algorithm's step 4 (reader check, `voice-measure --check <measure_as>`).
+below once approved (a `proposed` standard is not used yet). After drafting, run the algorithm's step 4 (reader
+check, `voice-measure --check <measure_as> <file>` on the answer text).
 
 Read `profile/master.yaml` (bullets, narratives), `profile/voice/style_guide.md` (+ samples),
 `JOB/posting.json`, `JOB/score.json`, and `JOB/cover_letter.md` if present (reuse its facts and ids
@@ -65,16 +66,19 @@ Also read the other free-text answers already in `JOB/answers.json` / `JOB/fill_
 question asks (a "why us" answer is about the company and role, not your background again), and never reuse
 another answer's opening words or sentences: `careeros apply fill` refuses a form whose answers repeat each other.
 Never copy an answer from another job's form without rewriting it for this question.
-Every essay answers the meta questions behind the form question, as an argument, not a list:
+Every answer follows the algorithm: sentence 1 is the thesis (the direct answer to the literal question), then
+evidence, then the so-what. Motivation questions ("why us", "why this role", "why are you interested") also answer
+these meta questions inside that shape, as an argument, not a list:
 1. What draws me to this work (the company's actual work, from the posting)?
 2. Why (one real reason, never a slogan)?
 3. What have I done that proves I can do it (bullet/narrative ids)?
 4. Why does that make me a strong fit for what this role needs?
 Never jump from interest straight to a résumé line. Write it the way a new grad talks: plain words, short sentences, one idea each; no
-abstract claims a skimming reader has to decode (user 2026-11-17). After drafting, check the answer against 1–4 and the literal
-question; fix any gap. Then a reviewer subagent (fresh context, Sonnet) gets only the question, the posting summary
-and the answer, names which of 1–4 it fails and any slop; fix and re-check until it passes. Keep `needs_review: true`:
-the candidate still approves.
+abstract claims a skimming reader has to decode (user 2026-11-17). After drafting, check the answer against the
+algorithm (thesis first, evidence, so-what), 1–4 for motivation questions, and the literal question; fix any gap.
+Then a reviewer subagent (fresh context, Sonnet) gets only the question, the posting summary, the answer and
+`.claude/skills/_shared/writing_algorithm.md`, names any missing thesis, unexplained evidence, failed meta question
+(motivation only) and any slop; fix and re-check until it passes. Keep `needs_review: true`: the candidate still approves.
 
 Rules:
 - Only claims traceable to bullet ids / narrative ids; record them in `bullet_ids` / `narrative_ids`.

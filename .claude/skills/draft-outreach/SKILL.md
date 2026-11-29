@@ -47,8 +47,8 @@ referral drafts only; skip reading it and skip `careeros outreach check` (it exi
 - **Follow-ups and LinkedIn:** fill the variables table in `.claude/skills/_shared/writing_algorithm.md` and use its
   Follow-up / LinkedIn algorithm. When `profile/voice/followup_standard.md` or `linkedin_standard.md` exists it
   wins over the email standard for that text; missing or older than a newer correction → run the
-  `writing-standard` skill for that genre. Every email, note and follow-up gets `voice-measure --check email`
-  when the tool exists.
+  `writing-standard` skill for that genre. Only an approved standard is used. Every email, note and follow-up
+  gets `voice-measure --check email <file>` (that text alone in a scratch file) when the tool exists.
 - Why would THIS person help? Answer it before writing, in `why_refer` (the gate fails without it): shared background
   (school, employer, program, city, uncommon path; verified from `profile/master.yaml` and the contact's profile,
   never guessed; set `shared_network`), else their role or a verified point of theirs (research:
