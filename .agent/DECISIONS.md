@@ -58,3 +58,24 @@ Reason: full local suite 4m55s -> ~80s; PR check ~5.5 min -> ~2 min with 4 shard
 Scope: repo
 Relevant: pyproject.toml (addopts), tests/conftest.py (pytest_collection_modifyitems), .github/workflows/tests.yml, CLAUDE.md#Testing
 Date: 2026-10-11
+
+## LinkedIn Jobs scan: one read-only exception to "never automate LinkedIn"
+Decision: the hard rule stays for every LinkedIn action except one: when the user asks in chat, the `job-alerts`
+skill may read LinkedIn Jobs search results in the user's own signed-in Chrome (Claude in Chrome) to list
+company + title + location + LinkedIn job link, then find each company's own board and apply there. Allowed: open a
+`linkedin.com/jobs/search/` URL, read text, scroll the list, next-page clicks. Not allowed: job-card, Apply, Easy
+Apply, Save, Connect, Message or Follow clicks; typing; profile/people/company pages; filters. Gates: opt-in
+`linkedin_jobs.enabled`, refuses when `CAREEROS_RUN_ID` is set, daily cap `max_pages_per_day` (default 5) counted in
+`data/linkedin_scan.log`, stop on any CAPTCHA, warning or restriction. Never browser pane, Playwright, CDP, headless
+or direct HTTP. Job-alert emails stay the default source.
+Reason: user (2026-11-28): "not so we have full agentic control of LinkedIn, but just so we get the job postings ...
+see what company has what position open, and then go from there on our own"; many roles show up only there.
+Risk accepted by the user: LinkedIn User Agreement 8.2 bans bots, crawlers, scrapers and automated access at any pace,
+and its prohibited-software policy names extensions that scrape; an account restriction would also cut off LinkedIn
+outreach. Pace and the cap limit the blast radius, they do not make it compliant; random dwell was dropped as
+theatre (Codex critique). Narrower alternative rejected: reading one user-opened job page only, since add-job already
+does that from a screenshot and it does not answer "who has what open".
+Reasoned by: human (the exception and the risk), agent (accepted) for the gates.
+Scope: repo
+Relevant: CLAUDE.md (Hard rules), .claude/skills/job-alerts/SKILL.md, examples/config/companies.yaml (linkedin_jobs), docs/product/OPEN_QUESTIONS.md Q-016, USR-029
+Date: 2026-11-28

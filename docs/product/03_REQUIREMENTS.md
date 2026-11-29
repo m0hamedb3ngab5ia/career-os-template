@@ -226,5 +226,5 @@ observed · Evidence: CLAUDE.md Testing
 inferred (Q-001)
 
 ## Constraints
-- Never automate LinkedIn actions; never submit Tier A; never bypass qa-review; never fabricate. (CLAUDE.md hard rules)
+- Never automate LinkedIn actions (exception: attended read-only Jobs-search scan, Q-016); never submit Tier A; never bypass qa-review; never fabricate. (CLAUDE.md hard rules)
 - CI only in public template.

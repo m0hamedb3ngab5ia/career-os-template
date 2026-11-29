@@ -69,7 +69,9 @@ Technical detail: 03_REQUIREMENTS.md + 03b_REQUIREMENTS_USER_FLOWS.md (REQ-NNN),
 
 ### USR-029 Find jobs on more job boards (later)
 - Users can bring in jobs from other job boards, such as LinkedIn, Handshake and Indeed.
-- The user does the browsing; the app never logs in to or clicks around these boards by itself.
+- The user does the browsing; the app never logs in to or clicks around these boards by itself. One exception
+  (changed 2026-11-28, Q-016): when the user asks in chat, the app may read their LinkedIn Jobs search results in
+  their own signed-in Chrome to see which companies have which roles open; read only, a few pages a day, opt-in.
 - Users can send a job page they have open, or a job-alert email, into the app.
 - Imported jobs go into a batch that waits until the user marks it ready.
 - When the user marks the batch ready, the app makes résumés and cover letters where needed and tells the user how to fill in each application.
@@ -203,7 +205,7 @@ Technical detail: 03_REQUIREMENTS.md + 03b_REQUIREMENTS_USER_FLOWS.md (REQ-NNN),
 ### USR-016 Reach out to people at the company
 - The app finds likely recruiters and hiring managers.
 - The app drafts messages; users always send them themselves.
-- LinkedIn is never automated.
+- LinkedIn is never automated (the only exception is reading Jobs search results, USR-029).
 - Why: more interviews through real contacts
 
 ### USR-017 Have company replies tracked automatically

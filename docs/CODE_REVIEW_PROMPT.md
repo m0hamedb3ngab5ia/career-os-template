@@ -77,7 +77,7 @@ If nothing qualifies, reply exactly `None.`
   id; numbers are frozen; `placeholder: true` bullets are never used. QA truth-trace must stay able
   to catch violations.
 - **Never guess legal / EEO / salary answers.** Only `profile/standard_answers.yaml`; else Action Item.
-- **Never automate LinkedIn actions.** Drafts only.
+- **Never automate LinkedIn actions.** Drafts only. Sole exception: the attended, read-only LinkedIn Jobs scan in `.claude/skills/job-alerts/SKILL.md` (search results only, opt-in, page cap, refuses when `CAREEROS_RUN_ID` is set). Flag any code or skill that widens it (clicks, typing, people/profile pages, scheduling, headless, Playwright/CDP).
 - **Submit safety.** Never click submit twice; never auto-submit Tier A; never bypass `qa-review`;
   scam gate runs before any form fill; auto-submit only on ATS families in `targets.yaml: safety.auto_submit_ats`.
 - **No Anthropic API key / SDK calls.** LLM work goes through Claude Code skills (`claude -p`).

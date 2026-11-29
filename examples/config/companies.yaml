@@ -110,8 +110,12 @@ searches:
        url: null, notes: "Optional: paste your saved-search / recommended-jobs URL. Extract the company apply URL; never use Jobright auto-apply."}
     - {name: handshake, kind: chrome, enabled: false,
        url: null, notes: "Optional: paste your school's Handshake job-search URL. Alumni access is often time-limited."}
-    - {name: linkedin_jobs, kind: chrome, enabled: false,
-       url: null, notes: "Discovery only. Never Easy Apply."}
+    # LinkedIn Jobs scan (job-alerts skill, "scan LinkedIn jobs"): reads search results in your own Chrome only when
+    # you ask. Breaks LinkedIn's User Agreement 8.2 (no scrapers, any pace); risk: account restriction. Off by default.
+    - {name: linkedin_jobs, kind: chrome, enabled: false,   # true = you accept that risk
+       url: null,              # your LinkedIn Jobs search URL (https://www.linkedin.com/jobs/search/?...)
+       max_pages_per_day: 5,   # result pages read per day, all scans together (Recommended: 5)
+       notes: "Discovery only. Read only. Never Easy Apply."}
 
 # reusable default: fine to keep. Prestige tiers (community ranking; edit freely). Used by the scorer:
 #   - god/sss/ss/ss_minus/s → default Tier A candidates (still gated by fit; tier_a_min_fit applies)

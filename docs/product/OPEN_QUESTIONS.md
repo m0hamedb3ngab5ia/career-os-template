@@ -99,6 +99,7 @@
 - Conflict: hard rule forbids automating LinkedIn; their terms forbid scraping; no public job APIs. Options: (a) user-side import only: browser bookmarklet/"send to career-os" on a page the user opened, email job-alert parsing via Gmail inbox sync, saved-search RSS where offered; (b) automated browsing (breaks hard rule + ToS, account-ban risk).
 - Default (recommended): (a) only; hard rule stays. Plan in its own `/product new` when USR-029 is scheduled.
 - Answer (2026-10-04): (a) user-side import only; hard rule stays. Imports land in a batch that waits for user "ready to tailor"; then tailor résumé/cover letter where needed (reuse per USR-031) + fill instructions. → USR-029.
+- Re-answered (2026-11-28, user): add a narrow read-only exception for LinkedIn Jobs search results only, so the user sees which company has which role open, then applies on the company's own site. User accepts the account risk (LinkedIn User Agreement 8.2 bans scrapers and automated access at any pace). Scope: `.agent/DECISIONS.md` "LinkedIn Jobs scan". Alert emails stay the default source.
 - Status: answered
 
 ### Q-017 Flagged posting: block or warn?
