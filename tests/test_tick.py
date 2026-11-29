@@ -20,7 +20,7 @@ EVENING = datetime(2026, 9, 26, 20, 0, tzinfo=UTC)
 def s(settings):
     settings.pipeline = {**settings.pipeline, "schedule": {
         "timezone": "UTC", "quiet_hours": {"start": "09:00", "end": "18:00"}, "missed_after_minutes": 60,
-        "jobs": {"scout": {"every_hours": 3}, "score": {"every_hours": 6}, "prepare": {"every_hours": 12},
+        "jobs": {"scout": {"every_hours": 3}, "scout_targets": {"enabled": False}, "score": {"every_hours": 6}, "prepare": {"every_hours": 12},
                  "prune": {"every_days": 7}}}}
     return settings
 
@@ -29,7 +29,7 @@ class Actions(dict):
     def __init__(self, busy=()):
         super().__init__()
         self.calls = []
-        for k in ("scout", "inbox_sync", "score", "prepare", "prune"):
+        for k in ("scout", "scout_targets", "inbox_sync", "score", "prepare", "prune"):
             self[k] = self._make(k, k in busy)
 
     def _make(self, kind, busy):

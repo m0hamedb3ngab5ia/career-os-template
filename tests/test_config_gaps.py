@@ -126,7 +126,7 @@ NOON = datetime(2026, 9, 26, 12, 0, tzinfo=UTC)
 def _sched(settings, **extra):
     settings.pipeline = {**settings.pipeline, "schedule": {
         "timezone": "UTC", "quiet_hours": {"start": "09:00", "end": "18:00"}, "missed_after_minutes": 60,
-        "jobs": {"scout": {"every_hours": 3}, "score": {"every_hours": 6}, "prepare": {"every_hours": 12},
+        "jobs": {"scout": {"every_hours": 3}, "scout_targets": {"enabled": False}, "score": {"every_hours": 6}, "prepare": {"every_hours": 12},
                  "prune": {"every_days": 7}}, **extra}}
     return settings
 
@@ -137,7 +137,7 @@ def _actions(calls):
             calls.append((kind, trigger))
             return "ok", kind
         return act
-    return {k: make(k) for k in ("scout", "inbox_sync", "score", "prepare", "prune")}
+    return {k: make(k) for k in ("scout", "scout_targets", "inbox_sync", "score", "prepare", "prune")}
 
 
 def test_schedule_defaults_match_today(example_settings):

@@ -25,6 +25,8 @@ DEFAULT_PRESETS: dict[str, dict[str, int]] = {
     "max": {"max_score_jobs": 150, "max_prepare_jobs": 25, "max_minutes": 480},
 }
 DEFAULT_RANKING: dict[str, float] = {
+    "age_bucket_days": 1,     # freshness first: newest post day first, the weighted score below orders within a day
+    "urgent_post_days": 3,    # Today / digest flag a posting younger than this as urgent
     "freshness_weight": 60,   # full weight for postings younger than fresh_hours, then linear down to 0
     "fresh_hours": 48,
     "stale_days": 30,
@@ -294,3 +296,11 @@ def budget_for(cfg: RunsConfig, kind: str, preset: str | None = None, max_jobs: 
     if not isinstance(minutes, (int, float)) or minutes <= 0:
         raise ValueError(f"--max-minutes must be > 0, got {minutes!r}")
     return Budget(name, jobs, minutes)
+
+
+def ranking_or_default(settings: Any) -> dict[str, float]:
+    """`runs.ranking` for display code (Today, digest): a broken runs config never breaks them, defaults then."""
+    try:
+        return load_runs_config(settings).ranking
+    except ConfigError:
+        return dict(DEFAULT_RANKING)

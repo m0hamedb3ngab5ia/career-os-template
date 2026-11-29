@@ -57,7 +57,7 @@ def test_fit_counts_only_in_prepare_stage():
 
 
 def test_weights_come_from_config():
-    w = {**DEFAULT_RANKING, "freshness_weight": 0, "dream_bonus": 100}
+    w = {**DEFAULT_RANKING, "freshness_weight": 0, "dream_bonus": 100, "age_bucket_days": 0}  # points only
     out = rank([cand("fresh", hours_old=1), cand("dream", hours_old=24 * 40, dream=True)], w, NOW, stage="score")
     assert out[0]["job_id"] == "dream"
 
@@ -68,7 +68,7 @@ def test_ties_break_by_job_id_for_stable_order():
 
 
 def test_retry_bonus_moves_a_failed_job_up():
-    w = {**DEFAULT_RANKING, "retry_bonus": 1000}
+    w = {**DEFAULT_RANKING, "retry_bonus": 1000, "age_bucket_days": 0}  # freshness first would keep "fresh" first
     out = rank([cand("fresh", hours_old=1), cand("retry", hours_old=24 * 40, retry=True)], w, NOW, stage="score")
     assert out[0]["job_id"] == "retry" and "retry" in out[0]["why"]
 

@@ -53,6 +53,7 @@ def root(temp_root: Path) -> Path:
     p = r / "config" / "pipeline.yaml"
     data = yaml.safe_load(p.read_text())
     data["schedule"]["jobs"]["scout"]["enabled"] = False  # scout does HTTP; no network in tests
+    data["schedule"]["jobs"]["scout_targets"]["enabled"] = False
     data["schedule"]["quiet_hours"] = None
     data["schedule"]["jobs"]["score"] = {"every_hours": 6}      # interval jobs fire on the first tick
     data["schedule"]["jobs"]["prepare"] = {"every_hours": 12}
@@ -107,7 +108,7 @@ def test_tick_runs_due_jobs_then_is_idempotent(root, env):
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
     acts = {d["kind"]: d["action"] for d in out["decisions"]}
-    assert acts == {"scout": "disabled", "inbox_sync": "disabled", "score": "run", "prepare": "run", "prune": "run"}
+    assert acts == {"scout": "disabled", "scout_targets": "disabled", "inbox_sync": "disabled", "score": "run", "prepare": "run", "prune": "run"}
     assert json.loads((root / "data" / "jobs" / jid / "status.json").read_text())["status"] == "queued"
     runs = json.loads(cli(root, env, "run", "list", "--json").stdout)
     assert {r["trigger"] for r in runs} == {"schedule"}

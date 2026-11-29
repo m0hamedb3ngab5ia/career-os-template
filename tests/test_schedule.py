@@ -35,7 +35,7 @@ def at(h, m=0, day=26):
 
 def cfg(**jobs):
     base = {"tick_minutes": 15, "timezone": "UTC", "quiet_hours": {"start": "09:00", "end": "18:00"},
-            "missed_after_minutes": 60, "jobs": {"scout": {"every_hours": 3}, "score": {"every_hours": 6},
+            "missed_after_minutes": 60, "jobs": {"scout": {"every_hours": 3}, "scout_targets": {"enabled": False}, "score": {"every_hours": 6},
                                                   "prepare": {"every_hours": 12}, "prune": {"every_days": 7}}}
     base["jobs"].update(jobs)
     return load_schedule(S(base))
@@ -47,7 +47,7 @@ def state(last_tick=None, **last_runs):
 
 
 def acts(decisions):
-    return {d.kind: d.action for d in decisions if d.kind != "inbox_sync"}
+    return {d.kind: d.action for d in decisions if d.kind not in ("inbox_sync", "scout_targets")}
 
 
 # --- config -----------------------------------------------------------------------------------------------
@@ -113,7 +113,7 @@ def test_quiet_end_after():
 def test_first_tick_runs_everything_outside_quiet_hours():
     d = plan_tick(cfg(), state(), at(20), paused=False)
     assert acts(d) == {"scout": "run", "score": "run", "prepare": "run", "prune": "run"}
-    assert [x.kind for x in d] == ["scout", "inbox_sync", "score", "prepare", "prune"]
+    assert [x.kind for x in d] == ["scout", "scout_targets", "inbox_sync", "score", "prepare", "prune"]
     assert {x.kind: x.action for x in d}["inbox_sync"] == "disabled"
 
 

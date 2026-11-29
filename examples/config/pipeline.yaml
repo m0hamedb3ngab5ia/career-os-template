@@ -54,6 +54,8 @@ schedule:                                  # reusable default: fine to keep. `ca
                                            # hours; true = scout waits for them to end too
   jobs:                                    # each job: every_hours: N | every_days: N | at: ["HH:MM", ...] (local time)
     scout:   {every_hours: 3}              # 3 (Recommended: 2-3): `careeros scout --sync`; no quiet hours
+    scout_targets: {every_hours: 1}        # 1 (Recommended): scout only watched companies' boards (dream_list,
+                                           # boards[].watch: true) so day-one postings alert on day one
     inbox_sync:                            # /inbox-sync (Gmail) twice a day. OFF until the inbox-sync skill is finished
       at: ["08:00", "18:00"]               # (Recommended) once enabled
       enabled: false                       # false (Recommended for now)
@@ -101,6 +103,9 @@ runs:                                      # reusable default: fine to keep. `ca
     prepare: 1                             # (Recommended: 1; 2-3 speeds up batches) never two jobs of one company at once
   preflight_doctor: true                   # true (Recommended): never run on example data or a broken setup
   ranking:                                 # which jobs go first (no LLM). `careeros run score --dry-run` shows why
+    age_bucket_days: 1                     # 1 (Recommended): freshness first. Youngest postings (by whole days of age)
+                                           # go first; the points below only order jobs of the same age. 0 = points only
+    urgent_post_days: 3                    # 3 (Recommended): Today and the digest flag postings younger than this "urgent"
     freshness_weight: 60                   # 60 (Recommended): freshness dominates
     fresh_hours: 48                        # 48 (Recommended): postings younger than this get the full weight
     stale_days: 30                         # freshness falls linearly to 0 at this age
@@ -192,6 +197,8 @@ notify:
   section_max: 5                           # 5 (Recommended: 3 to 8): most rows per digest section; the rest shows as "+N more: open Today"
   deadline_days: 7                         # 7 (Recommended: 5 to 14): list jobs and items closing/due within this many days
   urgent_min_fit: 85                       # 85 (Recommended): a new job at a watched company (dream_list or boards[].watch: true) at/above this fit is urgent
+  day_one_hours: 24                        # 24 (Recommended): a new posting at a watched company this young alerts at
+                                           # once after scout (Today item + urgent email), before it is scored
   urgent: true                             # true: immediate "Urgent:" email for rare big things (e.g. a high match at a target company)
   email: null                              # your address (also the Gmail login)
   send_at: "08:00"                         # "08:00": local time; first `careeros tick` at/after it sends once a day
@@ -200,6 +207,14 @@ notify:
   # prompts:                               # optional: reword any digest paste-prompt; keys and defaults in notify.PROMPTS
   #   prefix: "career-os digest:"           # Recommended: keep; CLAUDE.md keys on it
   #   apply: "prepare {title} at {company} (job {job}) and stage it for my review."
+
+# developer digest: where applications get stuck (`careeros telemetry digest`); separate from the notify digest
+telemetry:
+  sample_size: 10                          # 10 (Recommended: 5 to 20): every N new `apply fill` attempts, recurring problems become `bottleneck` Action Items
+  min_jobs: 2                              # 2 (Recommended): a problem counts as recurring once it hits this many distinct jobs
+  digest: "off"                            # off: off | daily | weekly; email via the notify settings above (weekly Recommended while building)
+  weekly_day: mon                          # mon: day the weekly developer digest goes out (at notify.send_at)
+  top: 10                                  # 10 (Recommended): most rows per developer-digest section
 
 outreach:                                  # reusable default: fine to keep
   manual_if_connected: true                # already connected on LinkedIn (1st degree): never automate; you tailor it

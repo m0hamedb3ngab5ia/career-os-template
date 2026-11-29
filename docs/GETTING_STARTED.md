@@ -116,8 +116,10 @@ Turn on any mix. Company boards are the usual start.
 | LinkedIn job-alert emails | companies hiring for your LinkedIn alerts, added as company boards | LinkedIn alerts by email, a Gmail label, the Claude desktop browser pane or a Gmail connector | say "job alerts" ([job-alerts](../.claude/skills/job-alerts/SKILL.md) skill) |
 
 `careeros company find-board` prints ready-to-paste `boards:` lines. Check a common company name's board really is
-that company before adding it. LinkedIn itself is never automated: the job-alerts route only reads emails LinkedIn
-already sent you, and you sign in to Gmail yourself.
+that company before adding it. LinkedIn itself is not automated: the job-alerts route reads emails LinkedIn already sent you, and you sign in to
+Gmail yourself. Opt-in exception: say "scan LinkedIn jobs" and job-alerts reads your LinkedIn Jobs search results
+in your own Chrome (read only, a few pages a day). This breaks LinkedIn's terms and can get your account
+restricted; it is off until you set `linkedin_jobs.enabled: true` in `config/companies.yaml`.
 
 ## 10. First jobs
 
@@ -250,7 +252,7 @@ with a stop reason: `completed`, `budget_reached`, `time_budget`, `daily_cap` an
 .venv/bin/careeros schedule uninstall   # remove it
 ```
 
-The tick runs what is due in `config/pipeline.yaml: schedule.jobs`: scout every 3 hours, score nightly at 01:00,
+The tick runs what is due in `config/pipeline.yaml: schedule.jobs`: scout every 3 hours, target-company boards every hour (day-one alerts), score nightly at 01:00,
 prepare nightly at 02:00, prune weekly (all Recommended). Each job takes `every_hours`, `every_days` or times of day
 (`at: ["01:00"]`). A nightly job waits for its time after you install the schedule; it does not run at once.
 `inbox_sync` (08:00 and 18:00) is in the file but `enabled: false` until the inbox-sync skill is finished; once you
@@ -350,9 +352,9 @@ instead (slower, never less safe).
 Code (`claude`), there is no API key in this repo, and the job-board APIs are public. Heavy use counts
 toward your subscription's usage limits.
 
-**Does it touch LinkedIn?** No automation, ever. It writes LinkedIn notes and messages as drafts for you
-to send, and builds LinkedIn search URLs. The LinkedIn discovery source is off by default and never uses
-Easy Apply.
+**Does it touch LinkedIn?** It never applies, messages, connects or posts there. It writes LinkedIn notes and
+messages as drafts for you to send, and builds LinkedIn search URLs. The LinkedIn Jobs scan (read-only, opt-in,
+off by default) only reads job search results in your own Chrome when you ask, and never uses Easy Apply.
 
 **What gets submitted automatically?** Nothing by default: `tiers.B.auto_submit` and `tiers.C.auto_submit`
 in `config/targets.yaml` ship as `false`. If you opt in (`true`), only Tier B and C jobs (not on your dream list)

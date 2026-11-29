@@ -1015,6 +1015,8 @@ export interface components {
       title: string | null;
       /** Updated At */
       updated_at: string | null;
+      /** Urgent */
+      urgent?: boolean;
       /** Url */
       url: string | null;
     };

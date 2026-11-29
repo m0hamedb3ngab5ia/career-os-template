@@ -309,6 +309,10 @@ def _carry(ws: Worksheet, hdr: dict[str, int], r: int, snap: dict[str, tuple[Any
             cell._style = style
 
 
+# Statuses that mean "we are going for this company": remind once for the connections screenshot.
+CONNECTIONS_REMINDER_STATUSES = frozenset({"queued", "prepared", "needs_review", "applied"})
+CONNECTIONS_REMINDER_MARK = "connections work here"
+
 class _Book:
     """The Jobs + Skipped sheets of one workbook: a job lives on exactly one of them, by status."""
 
@@ -720,6 +724,28 @@ class Tracker:
             self._append_log_ws(wb, job_id, "tracker", f"status -> {status}" + (f": {note}" if note else ""))
 
         self._mutate("set_status", {"job_id": job_id, "status": status, "note": note}, fn)
+        if status in CONNECTIONS_REMINDER_STATUSES:
+            self._remind_connections_screenshot(job_id)
+
+    def _remind_connections_screenshot(self, job_id: str) -> None:
+        """One phone Action Item per company (open or done) asking for the LinkedIn 'connections work here' list.
+        The LinkedIn export lacks connections' employers, so the user's screenshot is the cheap referral source;
+        the user takes it by hand (LinkedIn is never automated). Never blocks a status change."""
+        try:
+            if self.pending_count():  # tracker locked (Excel open): don't queue extra ops; next change retries
+                return
+            company = str((self.get_job(job_id) or {}).get("Company") or "").strip()
+            if not company:
+                return
+            for it in self.list_action_items(open_only=False):
+                if (CONNECTIONS_REMINDER_MARK in str(it.get("What to do") or "")
+                        and str(it.get("Company") or "").strip().lower() == company.lower()):
+                    return
+            self.add_action_item(
+                what=f"Screenshot the '{CONNECTIONS_REMINDER_MARK}' list on {company}'s LinkedIn company page and send it to Claude",
+                type="referral", job_id=job_id, company=company, needs="phone")
+        except (OSError, KeyError, ValueError):  # ponytail: odd tracker -> skip; next status change retries
+            return
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
         """The job's row from Jobs or Skipped (header -> value), or None."""

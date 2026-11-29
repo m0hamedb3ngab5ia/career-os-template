@@ -15,7 +15,14 @@ export function reasonsLine(r: Pick["reasons"]): string {
   return `${head} · missing: ${r.missing.slice(0, 2).join(", ")}${more}`;
 }
 
-/** REQ-127: best-fit new jobs from GET /api/today `top_picks`; a card opens the posting. */
+/** Freshness first: when the employer posted it (else when career-os found it). Newest picks come first. */
+export function postedLine(p: Pick, now: Date = new Date()): string | null {
+  if (p.posted_at) return `posted ${formatRelative(`${p.posted_at.slice(0, 10)}T12:00:00`, now) ?? p.posted_at}`;
+  const found = formatRelative(p.found_at, now);
+  return found ? `found ${found}` : null;
+}
+
+/** REQ-127 + freshness first: new jobs from GET /api/today `top_picks`; a card opens the posting. */
 export function TopPicks({ picks }: { picks: Pick[] }) {
   return (
     <section className={styles.panel} aria-labelledby="picks-title">
@@ -46,7 +53,10 @@ function PickCard({ pick: p }: { pick: Pick }) {
       <span className={styles.fit} aria-label={`Fit ${p.fit ?? "unknown"}`}>{p.fit ?? "–"}</span>
       <span className={styles.grow}>
         <span className={styles.strong}>{p.title}</span>
-        <span className={styles.caption}>{[p.company, p.location, formatRelative(p.found_at)].filter(Boolean).join(" · ")}</span>
+        <span className={styles.caption}>
+          {p.urgent && <span className={styles.urgent}>Urgent · </span>}
+          {[p.company, p.location, postedLine(p)].filter(Boolean).join(" · ")}
+        </span>
         <span className={styles.caption}>{reasonsLine(p.reasons)}</span>
       </span>
     </>

@@ -53,7 +53,14 @@ describe("TodayPage", () => {
   it("shows Top picks when there are some, with each pick's age from found_at (REQ-130)", async () => {
     setup({ "GET /api/readiness": ready, "GET /api/today": { ...today, top_picks: [pick("j1")] }, "GET /api/jobs/j1/pipeline": pstate });
     expect(await screen.findByRole("heading", { name: "Top picks" })).toBeInTheDocument();
-    expect(await screen.findByText(`Acme · Remote · ${formatRelative("2026-09-24", NOW)}`)).toBeInTheDocument();
+    expect(await screen.findByText(`Acme · Remote · found ${formatRelative("2026-09-24", NOW)}`)).toBeInTheDocument();
+  });
+
+  it("freshness first: a pick shows its post age and an Urgent tag when the server flags it", async () => {
+    setup({ "GET /api/readiness": ready, "GET /api/jobs/j1/pipeline": pstate,
+            "GET /api/today": { ...today, top_picks: [{ ...pick("j1"), posted_at: "2026-09-24", urgent: true }] } });
+    expect(await screen.findByText("Urgent ·")).toBeInTheDocument();
+    expect(screen.getByText(/Acme · Remote · posted /)).toBeInTheDocument();
   });
 
   it("hides Top picks when there are none", async () => {

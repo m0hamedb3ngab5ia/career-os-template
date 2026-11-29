@@ -20,6 +20,7 @@
     "injection_suspected",
     "referral",
     "follow_up",
+    "bottleneck",
     "other"
   ],
   "clean_stops": [

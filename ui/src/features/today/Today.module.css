@@ -606,3 +606,8 @@
   line-height: 1.4;
   color: var(--sec);
 }
+
+.urgent {
+  color: var(--red);
+  font-weight: 600;
+}

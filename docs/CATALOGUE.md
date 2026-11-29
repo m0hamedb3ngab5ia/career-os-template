@@ -14,7 +14,7 @@ The step-by-step path: [PROCESS.md](PROCESS.md).
 
 **High-odds strategy:** fresh postings first, then a short sourced note to a real person (referrals first) right after applying. Cold applications convert far worse than referred ones. Details and sources: [PROCESS.md](PROCESS.md) ("How career-os gets you interviews").
 
-Hard rules: no invented résumé facts, no guessed legal or salary answers, never automates LinkedIn, never sends a message for you, never submits Tier A.
+Hard rules: no invented résumé facts, no guessed legal or salary answers, never automates LinkedIn (one read-only, attended Jobs-search scan aside), never sends a message for you, never submits Tier A.
 
 ## 1. Set up
 
@@ -39,10 +39,10 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 | Feature | What it does | How to use | REQ |
 |---|---|---|---|
 | Scout | Pulls job boards, prefilters, stores new postings, syncs the tracker. | `careeros scout --sync`; or "find new jobs" | |
-| Job alerts | Turns LinkedIn job-alert emails in Gmail into company boards for scout. | `/job-alerts` | |
+| Job alerts | Turns LinkedIn job-alert emails in Gmail (or, opt-in, a read-only scan of your LinkedIn Jobs search in your own Chrome) into company boards for scout. | `/job-alerts` | |
 | Company boards | Finds the Greenhouse/Ashby/Lever board for a company name. | `careeros company find-board <name>` | |
 | Add one job | Adds a posting by URL, or from alert-email JSON. | `careeros job add <url>`; `careeros job describe <id> --text-file <path>` | |
-| Add from a screenshot | Reads a posting screenshot, finds the real URL, adds the job, prepares it, stages the application and drafts outreach, then lists what to approve. | Send the screenshot in chat; `/add-job` | |
+| Add from a screenshot | Reads a posting screenshot, finds the real URL, adds the job, prepares it, stages the application and drafts outreach, then lists what to approve. A screenshot of a company page's "connections work here" list becomes referral drafts; career-os reminds you (phone Action Item, once per company) when a job there is queued or applied. | Send the screenshot in chat; `/add-job` | |
 | Check any job | Score a pasted posting without scouting it. | Paste it in chat, run `/score-job` | REQ-114 |
 | Job list and detail | Lists jobs by status; shows one job's documents, score, safety. | `careeros jobs list [--status queued]`, `careeros job show <id>`; UI Jobs | REQ-128, REQ-129 |
 | Search filters | Shows every filter, its value, and how many postings each removed. | Say "only remote jobs posted in the last 14 days"; Search tab of `careeros view` | |
@@ -83,6 +83,7 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 |---|---|---|---|
 | Fill plan | Builds the question plan for a Greenhouse or Ashby form. | `careeros apply plan <id>` | |
 | Fast fill | Stages the form in a browser via Playwright; never submits. | `careeros apply fill <id>` | |
+| Approve draft | Records the candidate's yes to an AI-drafted answer so the fill can use it. Run only on their explicit yes. | `careeros apply approve-draft <id> "<question>"` | |
 | Apply in Chrome | Stages or submits one prepared application in Chrome. | `/apply-job <id>`; `careeros run apply --job <id>` | |
 | Batches | Plans and runs many jobs to a chosen stop point. | `careeros batch create <ids> --stop-at prepare`, `careeros batch run <id>` | REQ-117, REQ-118 |
 | Budgeted runs | Score or prepare in budgeted batches; pause, cap, catch up. | `careeros run prepare --preset small`, `careeros run list`, `careeros run pause` | |
@@ -122,6 +123,7 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 | Feature | What it does | How to use | REQ |
 |---|---|---|---|
 | Email digest | Brief HTML email to yourself every N days (daily, weekly or `every_days`): follow-ups, deadlines, new jobs to apply to, items that need you. Each line has a prompt to paste into Claude that does it and closes the items (wording in `notify.prompts`). | `careeros notify setup`, `careeros notify test`, `careeros notify digest` | REQ-155 |
+| Developer digest | Where applications get stuck: every `apply fill` attempt is logged (form labels, field types, error classes, refusal kinds, durations; never a value) to `data/telemetry/fills.jsonl`; pipeline stops come from job status history and failed run attempts. Recurring fill problems become `bottleneck` Action Items every `telemetry.sample_size` fills (never auto-fixed); a separate email (`telemetry.digest`) ranks them with a suggested fix each. | `careeros telemetry digest [--send]`, `careeros telemetry analyze` | none yet |
 | Urgent emails | One email for a fresh, high-fit job at a watched company. | `notify.urgent` in `config/pipeline.yaml` | REQ-159 |
 | Hiring seasons | Raises the weekly volume target in busy windows. | `volume.season_multiplier` in `config/targets.yaml` | REQ-160 |
 | Today in chat | The dashboard in at most 25 lines, read-only. | `/today` | |

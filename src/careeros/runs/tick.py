@@ -86,15 +86,26 @@ def default_actions(settings: Settings, echo: Callable[[str], None] = lambda s: 
         catch_up and manual runs wait runs.lock_wait_s (None = from config)."""
         return 0 if trigger == "schedule" else None
 
-    def scout(trigger: str) -> tuple[str, str]:
+    def scout(trigger: str, only: list[str] | None = None) -> tuple[str, str]:
         from careeros.scout import run_scout, sync_to_tracker
         from careeros.store import Store
+        from careeros.watch import alert_day_one
 
         with locks.pipeline_lock(settings, f"{trigger}:scout", note="scout", wait_s=_wait(trigger)):
             store = Store(settings)
-            summary = run_scout(settings, store)
+            summary = run_scout(settings, store, only=only)
         sync_to_tracker(settings, store, summary)  # outside the lock: a locked tracker file never holds batches off
-        return "ok", scout_detail(summary)
+        try:  # an alert failure never fails a scout that already stored its jobs
+            day_one = alert_day_one(settings, [j for b in summary.boards for j in b.stored_ids])
+        except Exception as e:  # noqa: BLE001
+            return "ok", scout_detail(summary) + f" day_one_error={type(e).__name__}: {e}"[:200]
+        return "ok", scout_detail(summary) + (f" day_one={len(day_one)}" if day_one else "")
+
+    def scout_targets(trigger: str) -> tuple[str, str]:
+        from careeros.watch import watched_companies
+
+        only = watched_companies(settings)
+        return scout(trigger, only) if only else ("ok", "no watched companies with a board")
 
     def batch(kind: str) -> Action:
         def run(trigger: str) -> tuple[str, str]:
@@ -128,8 +139,8 @@ def default_actions(settings: Settings, echo: Callable[[str], None] = lambda s: 
                         cancel=cancel)
         return str(rec["stop_reason"]), f"run {rec['id']}"
 
-    return {"scout": scout, "inbox_sync": inbox_sync, "score": batch("score"), "prepare": batch("prepare"),
-            "prune": prune}
+    return {"scout": scout, "scout_targets": scout_targets, "inbox_sync": inbox_sync, "score": batch("score"),
+            "prepare": batch("prepare"), "prune": prune}
 
 
 def _run_one(action: Action, trigger: str) -> tuple[str, str]:
@@ -181,6 +192,11 @@ def _notify(settings: Settings, out: dict[str, Any], echo: Callable[[str], None]
         out["notify"] = res
         if res == "sent":
             echo("tick: digest emailed")
+        from careeros.telemetry import maybe_send_dev_digest
+
+        out["dev_digest"] = dev = maybe_send_dev_digest(settings, now.astimezone().replace(tzinfo=None))
+        if dev == "sent":
+            echo("tick: developer digest emailed")
     except Exception as e:  # noqa: BLE001
         out["notify"] = f"error: {type(e).__name__}: {e}"[:300]
 

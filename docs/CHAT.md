@@ -10,7 +10,7 @@ The web UI (`careeros ui`) is a read-only dashboard: **Today** and **Jobs** (tab
 | Which filters exist, what each removed | the Search tab of `careeros view`; say e.g. "Only jobs posted in the last 14 days" or "Only remote and hybrid jobs" and Claude edits `config/targets.yaml` |
 | Settings | "change `<key>` in `config/<file>.yaml` to `<value>`"; `careeros doctor` checks the result |
 | Job detail (documents, status, safety, score) | `careeros job show <id>` (`--full`), or "show job `<id>`"; status: `careeros job status <id> <status>` |
-| Job detail › fill plan, apply session | `careeros apply plan <id>`, review `fill_plan.json`, then `careeros apply fill <id>` (Playwright); `/apply-job` for the Chrome path |
+| Job detail › fill plan, apply session | `careeros apply plan <id>`, review `fill_plan.json`, on the candidate's yes to an AI draft `careeros apply approve-draft <id> "<question>"`, then `careeros apply fill <id>` (Playwright); `/apply-job` for the Chrome path |
 | Automation / Runs, run detail | `careeros run list`, `run show <id>`, `run status`, `run pause` / `run resume` |
 | Start pipeline (Jobs page) | tick jobs in Jobs, then `/prepare-job <id>` or `careeros batch create` + `batch run` (`batch show` for progress) |
 | Batch progress page | `careeros batch show <id>`; `batch pause`, `batch cancel`, `batch retry` |

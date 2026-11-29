@@ -37,7 +37,7 @@ Minimize the time and effort between intent and a meaningful result (TTV/TTA). T
 - A-03 Candidate stays logged in on a Mac for scheduled runs (LaunchAgent). (observed: ARCHITECTURE.md:217-218)
 
 ## Not goals
-- No LinkedIn automation; drafts only. (observed: CLAUDE.md hard rules)
+- No LinkedIn automation; drafts only. Exception: an attended, read-only Jobs-search scan (Q-016, 2026-11-28). (observed: CLAUDE.md hard rules)
 - No Anthropic API key / hosted backend. (observed)
 - No multi-user / multi-candidate per install. (inferred, Q-001)
 - No LAN / remote access until real auth + TLS. (observed: TODO.md:50)

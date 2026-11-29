@@ -286,7 +286,7 @@ def rank_records(settings: Settings, kind: str, cfg: RunsConfig, now: datetime, 
             continue
         fit = score.get("fit")
         qm = (p.raw or {}).get("prescore")
-        posted_at = _parse_dt(p.first_published or p.posted_at or p.fetched_at)
+        posted_at = _parse_dt(p.first_published or p.posted_at)  # freshness first: undated ranks last, not by fetch time
         meta[jid] = (qm if isinstance(qm, int) and not isinstance(qm, bool) else None, posted_at)
         cands.append(Candidate(
             job_id=jid, company=p.company, title=p.title, status=status,
@@ -307,7 +307,8 @@ def rank_records(settings: Settings, kind: str, cfg: RunsConfig, now: datetime, 
     if kind == "score" and not explicit:  # REQ-134; `--job` / Score now ignore order and cutoff
         from careeros.runs.scoring import DEFAULT_SCORING, order_queue
 
-        ranked, below = order_queue(ranked, meta, now, cfg.scoring or DEFAULT_SCORING)
+        ranked, below = order_queue(ranked, meta, now, cfg.scoring or DEFAULT_SCORING,
+                                     bucket_days=cfg.ranking.get("age_bucket_days", 0))
         excluded += below
     return ranked, excluded
 

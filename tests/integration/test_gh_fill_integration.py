@@ -48,6 +48,8 @@ def test_fill_refuses_bad_plan(temp_root: Path, tmp_path: Path, extra, code, msg
     r = _cli(temp_root, tmp_path, "j-1")
     assert r.returncode == code and msg in r.stderr
     assert not (jd / "fill_summary.json").exists()
+    (rec,) = [json.loads(x) for x in (temp_root / "data" / "telemetry" / "fills.jsonl").read_text().splitlines()]
+    assert rec["job_id"] == "j-1" and rec["exit"] == code and rec["refusals"][0]["kind"].startswith(msg)
 
 
 @pytest.fixture
