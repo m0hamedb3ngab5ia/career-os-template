@@ -42,7 +42,7 @@ the account risk. Prefer the alert emails above; scan when the user asks for it.
 
 Gates, all required, checked in this order (any fails: say which and stop):
 1. The user asked for a scan in their own message this turn. Never from a run, schedule, digest task or another skill.
-2. `echo "$CAREEROS_RUN_ID"` prints nothing (set = inside `careeros run`: refuse).
+2. `echo "$CAREEROS_RUN_ID"` prints nothing (set = inside an unattended career-os run or schedule: refuse).
 3. `config/companies.yaml` `searches.sources` entry `linkedin_jobs` has `enabled: true`.
 4. Today's lines in `data/linkedin_scan.log` are fewer than `max_pages_per_day` (default 5).
 
