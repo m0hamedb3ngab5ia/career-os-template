@@ -7,7 +7,7 @@ Personal context (who candidate is, where private files live): gitignored `CLAUD
 ## Hard rules
 - Never fabricate résumé facts. Only `profile/master.yaml` bullets by id; numbers frozen; placeholder bullets never used.
 - Never guess legal/EEO/salary answers: `profile/standard_answers.yaml` or Action Item.
-- Never automate LinkedIn actions. Draft only.
+- Never automate LinkedIn actions: no applying, Easy Apply, messaging, connecting, posting, saving, or profile/people browsing; outreach is draft only. One exception, LinkedIn Jobs scan (`job-alerts` skill): read job search results in the user's own Chrome, only when they ask in chat; opt-in, daily page cap, never in a run, schedule or headless (`.agent/DECISIONS.md`).
 - Never click submit twice. Never submit Tier A. Never bypass `qa-review`.
 - No Anthropic API key in repo. LLM work = agent CLI running the skills (`claude -p` default; Codex/Gemini via `pipeline.yaml: llm.cli`).
 - Uncertain → `careeros action add` (Action Items tab), not guess.

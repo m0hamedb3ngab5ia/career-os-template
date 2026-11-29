@@ -14,7 +14,7 @@ The step-by-step path: [PROCESS.md](PROCESS.md).
 
 **High-odds strategy:** fresh postings first, then a short sourced note to a real person (referrals first) right after applying. Cold applications convert far worse than referred ones. Details and sources: [PROCESS.md](PROCESS.md) ("How career-os gets you interviews").
 
-Hard rules: no invented résumé facts, no guessed legal or salary answers, never automates LinkedIn, never sends a message for you, never submits Tier A.
+Hard rules: no invented résumé facts, no guessed legal or salary answers, never automates LinkedIn (one read-only, attended Jobs-search scan aside), never sends a message for you, never submits Tier A.
 
 ## 1. Set up
 
@@ -39,7 +39,7 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 | Feature | What it does | How to use | REQ |
 |---|---|---|---|
 | Scout | Pulls job boards, prefilters, stores new postings, syncs the tracker. | `careeros scout --sync`; or "find new jobs" | |
-| Job alerts | Turns LinkedIn job-alert emails in Gmail into company boards for scout. | `/job-alerts` | |
+| Job alerts | Turns LinkedIn job-alert emails in Gmail (or, opt-in, a read-only scan of your LinkedIn Jobs search in your own Chrome) into company boards for scout. | `/job-alerts` | |
 | Company boards | Finds the Greenhouse/Ashby/Lever board for a company name. | `careeros company find-board <name>` | |
 | Add one job | Adds a posting by URL, or from alert-email JSON. | `careeros job add <url>`; `careeros job describe <id> --text-file <path>` | |
 | Add from a screenshot | Reads a posting screenshot, finds the real URL, adds the job, prepares it, stages the application and drafts outreach, then lists what to approve. | Send the screenshot in chat; `/add-job` | |
