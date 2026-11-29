@@ -8,7 +8,8 @@ score = freshness_weight * freshness            (1.0 under fresh_hours, then lin
       + referral_weight * (lift - 1)   prepare only: a 1st-degree connection works there; lift = expected
                            offer odds if you ask for a referral vs applying cold (yield_model.referral_lift)
 
-Order (user 2026-11-28, freshness first): post-age bucket first (`age_bucket_days`, 1 = by day, newest first;
+Order (user 2026-11-28, freshness first): post-age bucket first (`age_bucket_days`, 1 = whole days of age, i.e.
+rolling 24 h buckets from `now`, newest first;
 undated postings last), then the score above. `age_bucket_days: 0` = the score alone.
 Ties break by job id, so the same inputs always give the same order. Every item carries `why`, a short
 human reason ("posted 20h ago (+60); dream company (+25)") that `careeros run status` and the UI show.

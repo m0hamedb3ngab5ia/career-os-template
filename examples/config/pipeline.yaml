@@ -101,8 +101,8 @@ runs:                                      # reusable default: fine to keep. `ca
     prepare: 1                             # (Recommended: 1; 2-3 speeds up batches) never two jobs of one company at once
   preflight_doctor: true                   # true (Recommended): never run on example data or a broken setup
   ranking:                                 # which jobs go first (no LLM). `careeros run score --dry-run` shows why
-    age_bucket_days: 1                     # 1 (Recommended): freshness first. Newest post day goes first; the points
-                                           # below only order jobs posted the same day (or bucket of N days). 0 = points only
+    age_bucket_days: 1                     # 1 (Recommended): freshness first. Youngest postings (by whole days of age)
+                                           # go first; the points below only order jobs of the same age. 0 = points only
     urgent_post_days: 3                    # 3 (Recommended): Today and the digest flag postings younger than this "urgent"
     freshness_weight: 60                   # 60 (Recommended): freshness dominates
     fresh_hours: 48                        # 48 (Recommended): postings younger than this get the full weight

@@ -106,7 +106,7 @@ def prepare_queue(settings: Any, ix: Any, now: datetime) -> PrepareQueue:
 
 TOP_PICKS = 5
 TOP_PICK_DAYS = 14
-PICK_POOL = 50   # best-fit candidates re-sorted newest post day first
+PICK_POOL = 1000  # = jobs.MAX_LIMIT: every recent tier A/B job, re-sorted newest post day first
 
 
 def top_picks(ix: Any, now: datetime, *, closed: list[str], n: int = TOP_PICKS, keep: Collection[str] = (),
@@ -120,8 +120,6 @@ def top_picks(ix: Any, now: datetime, *, closed: list[str], n: int = TOP_PICKS, 
     from careeros.ui.services import jobs
 
     since = (now - timedelta(days=TOP_PICK_DAYS)).date().isoformat()
-    # ponytail: freshness first re-sorts the POOL best-fit recommended jobs; a fresh job outside the pool is missed.
-    # Upgrade: a posted_at sort in jobs.SORTS.
     kw: dict[str, Any] = dict(closed=closed, sort="-fit", limit=PICK_POOL, tier=["A", "B"],
                               ranges={"found_at": (since, None)})
     kept = jobs.list_jobs(ix, tab="saved", status=["found", "scored"], job_ids=list(keep), **kw)["items"] \

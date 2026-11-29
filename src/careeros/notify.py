@@ -259,16 +259,16 @@ def _apply_section(s: Settings, c: dict[str, Any], jobs: dict[str, dict[str, Any
         return age_bucket(datetime.combine(d, datetime.min.time()) if d else None,
                           datetime.combine(today, datetime.min.time()), rk["age_bucket_days"])
 
-    # Not in an earlier email first, then newest post day (freshness first), then best fit, then newest found.
+    # Newest post day first (freshness first), then not in an earlier email, then best fit, then newest found.
     cands.sort(key=lambda x: x[2], reverse=True)
-    cands.sort(key=lambda x: (not x[0], bucket(x[4]), -x[1]))
+    cands.sort(key=lambda x: (bucket(x[4]), not x[0], -x[1]))
     top = cands[:min(c["apply_max"], c["section_max"])]
     rows = [_job_row(p, "urgent" if is_urgent(day(p), today, rk["urgent_post_days"]) else "",
                      f"fit {fit}" if fit else "", "ready" if _ready(store, jid) else "", s=s,
                      note=_fresh(p.first_published or p.posted_at, found, today)) for _, fit, found, jid, p in top]
     for r, (_, _, _, jid, p) in zip(rows, top):
         r.prompt = _prompt(c, "apply", title=p.title, company=p.company, job=jid)
-    return Section("apply", "Apply to these", rows, "Not applied yet. Jobs you have not seen in an earlier email come first, then newest posted, then best fit.",
+    return Section("apply", "Apply to these", rows, "Not applied yet. Newest posted first, then jobs you have not seen in an earlier email, then best fit.",
                    [jid for _, _, _, jid, _ in top], len(cands), len(cands) - len(top))
 
 

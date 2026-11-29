@@ -162,3 +162,43 @@ def test_day_one_alert_error_never_fails_the_scout(settings, monkeypatch):
     monkeypatch.setattr("careeros.watch.alert_day_one", lambda *a, **k: 1 / 0)
     status, detail = tick._run_one(tick.default_actions(settings)["scout"], "schedule")
     assert status == "ok" and "day_one_error" in detail
+
+
+def test_digest_newer_shown_job_beats_older_unseen_one(env):
+    s, tr = env
+    _job(s, tr, 1, 90, "2026-11-27")
+    notify._save(s, apply_shown=[Store(s).list_jobs()[0]["job_id"]])   # Role 1 was in an earlier email
+    _job(s, tr, 2, 95, "2026-11-05")                                   # unseen, but three weeks older
+    body = notify.build_digest(s, date(2026, 11, 28))
+    assert body.index("Role 1") < body.index("Role 2")
+
+
+def test_top_picks_pool_is_not_capped_at_fifty_best_fit(monkeypatch):
+    from careeros.ui.services import jobs, today
+
+    seen = {}
+
+    def fake(ix, tab, **kw):
+        seen[tab] = kw["limit"]
+        return {"items": []}
+    monkeypatch.setattr(jobs, "list_jobs", fake)
+    today.top_picks(None, NOW, closed=[])
+    assert seen["recommended"] == jobs.MAX_LIMIT
+
+
+def test_undated_posting_ranks_last_in_runs_not_by_fetch_time(settings):
+    from careeros.runs.config import load_runs_config
+    from careeros.runs.runner import select_candidates
+
+    st = Store(settings)
+    ids = []
+    for n, posted in ((1, None), (2, (NOW - timedelta(days=10)).isoformat())):
+        p = Posting(company=f"Co{n}", title=f"Backend Software Engineer {n}", ats="greenhouse", ats_job_id=f"u{n}",
+                    url=f"https://boards.greenhouse.io/x/jobs/{n}", posted_at=posted, fetched_at=NOW.isoformat(),
+                    description_text="build apis " * 50)
+        st.save_posting(p)
+        st.set_selected([p.job_id], True)
+        ids.append(p.job_id)
+    undated, dated = ids
+    ranked, _ = select_candidates(settings, "score", load_runs_config(settings), NOW)
+    assert [r["job_id"] for r in ranked] == [dated, undated]
