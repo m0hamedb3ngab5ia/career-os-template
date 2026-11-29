@@ -195,6 +195,9 @@ notify:
   send_at: "08:00"                         # "08:00": local time; first `careeros tick` at/after it sends once a day
   smtp_host: smtp.gmail.com                # smtp.gmail.com: Gmail app password; password is in the macOS Keychain
   smtp_port: 587                           # 587: STARTTLS
+  # prompts:                               # optional: reword any digest paste-prompt; keys and defaults in notify.PROMPTS
+  #   prefix: "career-os digest:"           # Recommended: keep; CLAUDE.md keys on it
+  #   apply: "prepare {title} at {company} (job {job}) and stage it for my review."
 
 outreach:                                  # reusable default: fine to keep
   manual_if_connected: true                # already connected on LinkedIn (1st degree): never automate; you tailor it

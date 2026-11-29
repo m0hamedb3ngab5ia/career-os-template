@@ -71,7 +71,8 @@ def test_digest_sections_and_days(env):
     assert "Reach out" in body and "Engineer 1, Nimbus: https://example.com/1" in body
     assert "Applied 14 days ago" in body and "0 days" not in body and "Needs you" in body and "Upload transcript" in body
     assert "Follow up" not in body                       # empty section omitted
-    assert p.job_id not in body
+    readable = "\n".join(x for x in body.splitlines() if "Paste in Claude:" not in x)
+    assert p.job_id not in readable                      # ids only inside the paste-prompt line
 
 
 def test_digest_none_when_everything_empty(env):
@@ -586,3 +587,44 @@ def test_needs_you_urgent_types_first_and_every_type_has_its_own_action(env):
     assert sec.rows[0].title == "Solve captcha"                       # overdue + high beats type order
     generic = notify._ACT["other"]
     assert all(notify._ACT.get(t, generic) != generic for t in ACTION_TYPES if t not in ("other", "follow_up"))
+
+
+# ---- paste-prompts: every actionable row carries one prompt to paste into Claude; ids let it close the items ------
+def test_rows_carry_a_paste_prompt_with_job_and_item_ids(env):
+    s, tr = env
+    s.pipeline["follow_ups"] = {"after_days": 2}
+    b = _job(s, tr, 2, applied="2026-11-04")
+    _outreach(s, b, "Ann Lee", sent_at="2026-11-12", fu7="Hi again")
+    a = _job(s, tr, 1, applied="2026-11-10")
+    _follow_items(s, tr, a)
+    _needs(tr, "question", 2)
+    secs = {x.key: x for x in notify.build_sections(s, TODAY)}
+    out, app = secs["follow"].rows
+    assert out.prompt.startswith("career-os digest: send the 7d follow-up for Engineer 2 at Nimbus")
+    assert f"(job {b.job_id})" in out.prompt and "on my yes" in out.prompt
+    assert app.prompt.startswith("career-os digest: ") and f"job {a.job_id}" in app.prompt
+    ids = [i["ID"] for i in tr.list_action_items(open_only=True) if i["JobID"] == a.job_id]
+    assert all(i in app.prompt for i in ids) and "mark action items" in app.prompt
+    (q,) = secs["needs"].rows
+    qids = [i["ID"] for i in tr.list_action_items(open_only=True) if i["Type"] == "question"]
+    assert "answer my form questions" in q.prompt and all(i in q.prompt for i in qids)
+    text = notify.render_text(list(secs.values()), TODAY)
+    assert f"Paste in Claude: {q.prompt}" in text
+    assert q.prompt in notify.render_html(list(secs.values()), TODAY)
+
+
+def test_paste_prompts_are_configurable_and_bad_templates_fall_back(env):
+    s, tr = env
+    _needs(tr, "question", 1)
+    s.pipeline["notify"]["prompts"] = {"prefix": "cos:", "question": "do {items} now", "review": "{nope}"}
+    (q,) = [x for x in notify.build_sections(s, TODAY) if x.key == "needs"][0].rows
+    iid = tr.list_action_items(open_only=True)[0]["ID"]
+    assert q.prompt == f"cos: do {iid} now"
+    assert notify._prompt(notify.config(s), "review", items=[iid]).startswith("cos: show me what is ready to review")
+
+
+def test_apply_rows_have_an_apply_prompt(env):
+    s, tr = env
+    p = _scored_job(s, tr, 1, 90)
+    (row,) = [x for x in notify.build_sections(s, TODAY) if x.key == "apply"][0].rows
+    assert row.prompt == f"career-os digest: prepare Role 1 at Co1 (job {p.job_id}) and stage it for my review."

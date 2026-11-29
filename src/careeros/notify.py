@@ -39,7 +39,40 @@ def config(s: Settings) -> dict[str, Any]:
             "every_days": max(0, int(c.get("every_days") or 0)),
             "apply_max": max(1, int(c.get("apply_max") or 10)),
             "section_max": max(1, int(c.get("section_max") or 5)),
-            "deadline_days": max(0, int(c.get("deadline_days") if c.get("deadline_days") is not None else 7))}
+            "deadline_days": max(0, int(c.get("deadline_days") if c.get("deadline_days") is not None else 7)),
+            "prompts": {**PROMPTS, **{k: str(v) for k, v in (c.get("prompts") or {}).items() if v is not None}}}
+
+
+# Paste-prompts (notify.prompts overrides any key). The candidate copies one into a Claude chat in this repo; the
+# `career-os digest:` prefix tells Claude (CLAUDE.md) to do the task with the normal gates, then close the items.
+PROMPTS = {"prefix": "career-os digest:",
+           "send_followup": "send the {followup} follow-up for {title} at {company} (job {job}). Show it first, send on my yes.",
+           "draft_followup": "draft follow-ups for {title} at {company} (job {job}).",
+           "draft_outreach": "find contacts and draft outreach for {title} at {company} (job {job}).",
+           "apply": "prepare {title} at {company} (job {job}) and stage it for my review.",
+           "review": "show me what is ready to review.",
+           "qa_fail": "fix the QA failures.",
+           "question": "answer my form questions.",
+           "captcha": "resume the application after the CAPTCHA.",
+           "salary": "save my salary answer.",
+           "profile_gap": "fill my profile gaps.",
+           "referral": "draft the referral asks.",
+           "send_email": "show the emails to send.",
+           "other": "walk me through these tasks."}
+_DONE = " Then mark action items {items} done."
+
+
+def _prompt(c: dict[str, Any], key: str, items: list[str] = (), **kw: Any) -> str:
+    """One pasteable line. A user template with an unknown {field} falls back to the default for that key."""
+    kw = {"items": ", ".join(items), "title": "", "company": "", "job": "", "followup": "", **kw}
+    ps = c.get("prompts") or PROMPTS
+    try:
+        body = ps.get(key, ps.get("other", PROMPTS["other"])).format(**kw)
+    except (KeyError, IndexError, ValueError):
+        body = PROMPTS.get(key, PROMPTS["other"]).format(**kw)
+    if items and "{items}" not in ps.get(key, ""):
+        body += _DONE.format(**kw)
+    return f"{ps.get('prefix', PROMPTS['prefix'])} {body}".strip()
 
 
 def keychain_password(email: str) -> str:
@@ -107,7 +140,8 @@ class Row:
     note: str = ""       # status line: "Emailed Tom · 2 days, no reply"
     chips: list[str] = field(default_factory=list)   # small grey pills: "fit 87", "ready", "closes in 3 days"
     icon: str = ""       # badge symbol for a non-job row
-    action: str = ""     # what to do next and where: "Ask Claude in chat: ..." / a command
+    action: str = ""     # what to do next and where, for the candidate (the paste line below covers chat)
+    prompt: str = ""     # exact text to paste into a Claude chat (PROMPTS); empty = nothing Claude can do
 
 
 @dataclass
@@ -213,6 +247,8 @@ def _apply_section(s: Settings, c: dict[str, Any], jobs: dict[str, dict[str, Any
     top = cands[:min(c["apply_max"], c["section_max"])]
     rows = [_job_row(p, f"fit {fit}" if fit else "", "ready" if _ready(store, jid) else "", s=s,
                      note=_fresh(p.posted_at, found, today)) for _, fit, found, jid, p in top]
+    for r, (_, _, _, jid, p) in zip(rows, top):
+        r.prompt = _prompt(c, "apply", title=p.title, company=p.company, job=jid)
     return Section("apply", "Apply to these", rows, "Not applied yet. Jobs you have not seen in an earlier email come first, then best fit.",
                    [jid for _, _, _, jid, _ in top], len(cands), len(cands) - len(top))
 
@@ -257,7 +293,7 @@ def _sent_drafts(store: Store, jid: str) -> list[dict[str, Any]]:
 
 
 def _follow_rows(items: list[dict[str, Any]], jobs: dict[str, dict[str, Any]], store: Store, today: date,
-                 s: Settings | None = None) -> tuple[list[Row], set[str]]:
+                 s: Settings | None = None, c: dict[str, Any] | None = None) -> tuple[list[Row], set[str]]:
     """One row per job: the applied nudge and the outreach nudge of a job merge. Outreach rows first, then
     applied-only, longest wait first. Returns the rows and the job ids they cover."""
     groups: dict[str, list[dict[str, Any]]] = {}
@@ -286,11 +322,17 @@ def _follow_rows(items: list[dict[str, Any]], jobs: dict[str, dict[str, Any]], s
         if nxt:
             action = ""   # drafted: the section note says how to send, once
         elif since_out:
-            action = f'No follow-up text yet. Ask Claude in chat: "draft follow-ups for {title}".'
+            action = "No follow-up drafted yet; paste the prompt below into a Claude chat."
         else:
-            action = f'You have not emailed anyone yet. Ask Claude in chat: "draft outreach for {title}".'
+            action = "You have not emailed anyone yet; paste the prompt below to draft outreach."
         chips = ["follow-up ready"] if ready else []
         row = _job_row(p, *chips, note=note, s=s, action=action) if p else Row(title, note=note, chips=chips, icon="\u21bb", action=action)
+        if not p and c is not None:   # orphan item (posting gone): Claude can still walk through it
+            row.prompt = _prompt(c, "other", [str(i["ID"]) for i in its if i.get("ID")])
+        elif p and c is not None:
+            key = "send_followup" if nxt else "draft_followup" if since_out else "draft_outreach"
+            row.prompt = _prompt(c, key, [str(i["ID"]) for i in its if i.get("ID")], title=p.title,
+                                 company=p.company, job=jid, followup=nxt[1] if nxt else "")
         out.append((bool(since_out), n, row))
     out.sort(key=lambda x: (x[0], x[1]), reverse=True)
     return [r for _, _, r in out], {j for j in groups if not j.startswith("~")}
@@ -315,24 +357,28 @@ _NEEDS = {"scam_suspected": ("scam warning", "scam warnings", "!"),
 
 
 _ACT = {"scam_suspected": "Check each one, then skip the job or dismiss the warning.",
-        "review": "Open each, read the résumé and letter, then submit. Or ask Claude in chat: \"show me what is ready to review\".",
-        "qa_fail": "Decide per job: regenerate or skip. Or ask Claude in chat: \"fix the QA failures\".",
+        "review": "Open each, read the résumé and letter, then submit. Or paste the prompt below into a Claude chat.",
+        "qa_fail": "Decide per job: regenerate or skip. Or paste the prompt below into a Claude chat.",
         "injection_suspected": "Read the flagged text, then skip the job or clear the flag.",
-        "question": "Ask Claude in chat: \"answer my form questions\"; it drafts them for your approval.",
+        "question": "Paste the prompt below into a Claude chat; it drafts the answers for your approval.",
         "ghost_job": "Check if the posting is still live, then skip it or apply.",
-        "captcha": "Open the form in your browser, solve the CAPTCHA, then ask Claude in chat: \"resume the application\".",
+        "captcha": "Open the form in your browser, solve the CAPTCHA, then paste the prompt below into a Claude chat.",
         "bot_detection": "Submit this one by hand in your browser, then mark it done in Today.",
         "laptop_required": "On your laptop, do the step named, then mark it done in Today.",
-        "salary": "Give your answer once; ask Claude in chat: \"save my salary answer\" so it is reused.",
-        "profile_gap": "Ask Claude in chat: \"fill my profile gaps\"; it asks you only for the facts.",
-        "referral": "Ask Claude in chat: \"draft the referral asks\"; you send them.",
-        "send_email": "Ask Claude in chat: \"show the emails to send\"; each needs your yes.",
+        "salary": "Give your answer once: paste the prompt below into a Claude chat so it is saved and reused.",
+        "profile_gap": "Paste the prompt below into a Claude chat; it asks you only for the facts.",
+        "referral": "Paste the prompt below into a Claude chat to draft the referral asks; you send them.",
+        "send_email": "Paste the prompt below into a Claude chat; each email still needs your yes.",
         "send_linkedin": "Open the drafted message and send it yourself on LinkedIn (never automated).",
         "other": "Do each task, then mark it done in Today."}
 
 
+# Types Claude can act on from chat; the rest (scam, ghost, LinkedIn, laptop steps...) are the candidate's alone.
+_CHAT = {"review", "qa_fail", "question", "captcha", "salary", "profile_gap", "referral", "send_email"}
+
+
 def _needs_rows(items: list[dict[str, Any]], jobs: dict[str, dict[str, Any]], store: Store, url: str = "",
-                today: date | None = None) -> list[Row]:
+                today: date | None = None, c: dict[str, Any] | None = None) -> list[Row]:
     by: dict[str, list[dict[str, Any]]] = {}
     for i in items:
         if i.get("Type") != FOLLOW and _kind(i) != REACH_FIRST:
@@ -346,8 +392,10 @@ def _needs_rows(items: list[dict[str, Any]], jobs: dict[str, dict[str, Any]], st
     for ty in sorted(by, key=lambda k: (*urgency(k), order.index(k) if k in order else len(order), -len(by[k]))):
         its, n = by[ty], len(by[ty])
         one, many, icon = _NEEDS.get(ty) or (f"{ty.replace('_', ' ')} item", f"{ty.replace('_', ' ')} items", "\u2022")
+        ids = [str(i["ID"]) for i in its if i.get("ID")]
+        pr = _prompt(c, ty if ty in PROMPTS else "other", ids) if c is not None and ty in _CHAT else ""
         if n == 1:
-            rows.append(Row(_short(its[0].get("What to do") or one), icon=icon, action=_ACT.get(ty, _ACT["other"]), url=url))
+            rows.append(Row(_short(its[0].get("What to do") or one), icon=icon, action=_ACT.get(ty, _ACT["other"]), url=url, prompt=pr))
             continue
         title = f"{n} {many}"
         if ty == "review":
@@ -359,7 +407,7 @@ def _needs_rows(items: list[dict[str, Any]], jobs: dict[str, dict[str, Any]], st
             names = list(dict.fromkeys(x for x in names if x))
             if names:
                 title += ": " + ", ".join(names[:3]) + (f" +{len(names) - 3}" if len(names) > 3 else "")
-        rows.append(Row(title, icon=icon, action=_ACT.get(ty, _ACT["other"]), url=url))
+        rows.append(Row(title, icon=icon, action=_ACT.get(ty, _ACT["other"]), url=url, prompt=pr))
     return rows
 
 
@@ -374,7 +422,7 @@ def build_sections(s: Settings, today: date | None = None) -> list[Section]:
     items = tr.list_action_items(open_only=True)
 
 
-    follow_rows, followed = _follow_rows(items, jobs, store, today, s)
+    follow_rows, followed = _follow_rows(items, jobs, store, today, s, c)
     reach: list[tuple[int, Row]] = []
     for it in items:
         if _kind(it) != REACH or str(it.get("JobID") or "") in followed:
@@ -383,10 +431,14 @@ def build_sections(s: Settings, today: date | None = None) -> list[Section]:
         since = _waiting_since(it, jobs, store)
         n = max(0, (today - since).days) if since else 0
         note = ("Applied today" if n == 0 else f"Applied {_days(n)} ago") + " \u00b7 no contact yet" if since else "no contact yet"
-        reach.append((n, _job_row(p, note=note) if p else Row(_short(it.get("What to do") or ""), note=note, icon="@")))
+        row = _job_row(p, note=note) if p else Row(_short(it.get("What to do") or ""), note=note, icon="@")
+        if p:
+            row.prompt = _prompt(c, "draft_outreach", [str(it["ID"])] if it.get("ID") else [], title=p.title,
+                                 company=p.company, job=p.job_id)
+        reach.append((n, row))
     reach.sort(key=lambda x: -x[0])
     url = today_url(s)
-    need_rows = _needs_rows(items, jobs, store, url, today)
+    need_rows = _needs_rows(items, jobs, store, url, today, c)
     need_total = sum(1 for i in items if i.get("Type") != FOLLOW and _kind(i) != REACH_FIRST)
     reach_first = [Row(_short(i.get("What to do") or ""), icon="!") for i in items if _kind(i) == REACH_FIRST]
     needs = _cap(Section("needs", "Needs you", need_rows,
@@ -417,7 +469,8 @@ def render_text(secs: list[Section], today: date | None = None, footer: str = ""
     def line(r: Row) -> str:
         first = f"- {r.title}" + (f", {r.company}" if r.company else "") + (f": {r.url}" if r.url and r.company else "")
         sub = " \u00b7 ".join([x for x in (r.location, r.note) if x] + [f"[{c}]" for c in r.chips])
-        return first + (f"\n  {sub}" if sub else "") + (f"\n  Next: {r.action}" if r.action else "")
+        return (first + (f"\n  {sub}" if sub else "") + (f"\n  Next: {r.action}" if r.action else "")
+                + (f"\n  Paste in Claude: {r.prompt}" if r.prompt else ""))
 
     out = ["Your job search today" + (f", {today.strftime('%a %d %b %Y')}" if today else "") + f"\n{_summary(secs)}"]
     for x in secs:
@@ -511,6 +564,10 @@ def render_html(secs: list[Section], today: date | None = None, footer: str = ""
                 f'<div class="m" style="font-size:14px;line-height:1.4;color:#475569">{line2}</div>' if line2 else "",
                 f'<div class="m" style="font-size:13px;line-height:1.4;color:#64748b">{e(r.note)}</div>' if r.note else "",
                 f'<div class="t" style="padding-top:2px;font-size:13px;line-height:1.4;color:#0f172a"><b>Next:</b> {e(r.action)}</div>' if r.action else "",
+                (f'<div class="m" style="padding-top:4px;font-size:12px;line-height:1.4;color:#475569">Paste in Claude:</div>'
+                 f'<div class="p" style="margin-top:2px;padding:6px 8px;border-radius:6px;background:#f1f5f9;color:#0f172a;'
+                 f'font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.4;user-select:all;-webkit-user-select:all">'
+                 f'{e(r.prompt)}</div>') if r.prompt else "",
                 f"<div>{chips}</div>" if chips else ""])
             body += (f'<tr><td class="row" style="padding:14px 0;border-top:1px solid #e2e8f0">'
                      f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>'
