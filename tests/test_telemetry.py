@@ -217,3 +217,52 @@ def test_empty_consent_style_field_gets_its_own_fix_and_long_labels_are_cut():
     fills = [_fill("a", "2026-11-27", empty_required=["Privacy policy acknowledgement " + "x" * 200])]
     (b,) = telemetry.bottlenecks(fills, [], [], TODAY)
     assert "consent" in b["fix"] and len(b["label"]) <= 90
+
+
+def test_tick_reports_the_dev_digest_status(settings):
+    from careeros.runs import tick
+
+    Tracker(settings=settings).init()
+    out: dict = {}
+    tick._notify(settings, out, lambda m: None, datetime(2026, 11, 28, 9).astimezone())
+    assert out["dev_digest"] == "disabled"                                # telemetry.digest defaults to off
+
+
+def test_done_bottleneck_comes_back_only_when_it_recurs(settings):
+    tr = Tracker(settings=settings)
+    tr.init()
+    settings.pipeline["telemetry"] = {"sample_size": 2, "min_jobs": 2}
+    rec = lambda j, lb="Veteran Status": telemetry.append(settings, {**_fill(j, "2026-11-27"), "empty_required": [lb]})
+    rec("a"), rec("b")
+    telemetry.maybe_analyze(settings, TODAY)
+    (it,) = [i for i in tr.list_action_items() if i["Type"] == "bottleneck"]
+    tr.mark_action_done(it["ID"])
+    rec("c", "Other"), rec("d", "Other")                                  # 2 new fills, the old problem did not recur
+    telemetry.maybe_analyze(settings, TODAY)
+    assert not [i for i in tr.list_action_items() if "veteran" in i["What to do"]]
+    rec("e"), rec("f")                                                    # it hits 2 more jobs: raise it again
+    telemetry.maybe_analyze(settings, TODAY)
+    assert len([i for i in tr.list_action_items() if "veteran" in i["What to do"]]) == 1
+
+
+def test_clean_run_stops_are_not_blockers(settings):
+    from careeros.runs.store import RunStore
+
+    rs = RunStore(settings)
+    for rid, outcome in (("r1", "time_budget"), ("r2", "cancelled")):
+        rs.run_dir(rid).mkdir(parents=True)
+        (rs.run_dir(rid) / "run.json").write_text(json.dumps({"id": rid}))
+        rs.save_attempt(rid, {"n": 1, "job_id": "j9", "stage": "score", "outcome": outcome})
+    assert telemetry.run_stops(settings) == []
+
+
+def test_every_kind_has_a_fix_even_unknown_ones():
+    fills = [_fill("a", "2026-11-27", refusals=[{"kind": "fill crashed", "label": "TimeoutError"},
+                                                {"kind": "something new", "label": "x"}])]
+    assert all(b["fix"] for b in telemetry.bottlenecks(fills, [], [], TODAY))
+
+
+def test_trend_windows_are_seven_days_each():
+    fills = [_fill("a", "2026-11-21", empty_required=["X"]), _fill("b", "2026-11-22", empty_required=["X"])]
+    (b,) = telemetry.bottlenecks(fills, [], [], TODAY)
+    assert (b["recent"], b["prior"]) == (1, 1)                            # 11-22..11-28 vs 11-15..11-21

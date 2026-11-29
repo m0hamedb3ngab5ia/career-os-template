@@ -49,8 +49,14 @@ FIXES = {
     "stop:company_cap": "the per-company cap stops these: raise `company_policy` caps if the company is worth more",
     "stop:qa fail": "QA fails on this check: look at the tailor/score evidence for the failing dimension",
     "stop": "jobs stop here: check whether the rule is still right in config",
+    "fill crashed": "the browser fill crashed (error class in the label): rerun `apply fill` on one of these jobs "
+                    "and read stderr",
+    "missing playwright": "Playwright is not installed: `pip install -e '.[fast-apply]'`",
     "waiting": "Action Items of this type wait on you: clear them, or add a standard answer so they stop recurring",
 }
+
+
+_FALLBACK = "no known fix yet: inspect these jobs' fill_plan.json and fill_summary.json"
 
 
 def config(s: Settings) -> dict[str, Any]:
@@ -182,12 +188,13 @@ def pipeline_stops(store: Store) -> list[dict[str, Any]]:
 def run_stops(s: Settings) -> list[dict[str, Any]]:
     """Headless run attempts that ended short of ok (auth_required, permission_denied, invalid_result ...): the
     stops that never write a job status. `prefiltered` is a score decision, already in status.json."""
+    from careeros.runs.runner import CLEAN_STOPS
     from careeros.runs.store import RunStore
 
     rs, out = RunStore(s), []
     for rid in rs.run_ids():
         for a in rs.load_attempts(rid):
-            if a.get("outcome") in (None, "ok", "prefiltered"):
+            if a.get("outcome") in (None, "ok", "prefiltered", *CLEAN_STOPS):  # clean stops are not failures
                 continue
             out.append({"job_id": str(a.get("job_id") or rid), "status": f"run {a.get('stage') or '?'}",
                         "reason": str(a.get("outcome")), "detail": "",
@@ -205,7 +212,7 @@ def bottlenecks(fills: list[dict[str, Any]], stops: list[dict[str, Any]], items:
     vs the 7 before: the trend."""
     groups: dict[tuple[str, str], dict[str, Any]] = defaultdict(lambda: {"jobs": set(), "ats": set(), "recent": set(),
                                                                          "prior": set(), "fix_key": ""})
-    recent_from, prior_from = (today - timedelta(days=7)).isoformat(), (today - timedelta(days=14)).isoformat()
+    recent_from, prior_from = (today - timedelta(days=6)).isoformat(), (today - timedelta(days=13)).isoformat()
 
     def add(kind: str, label: str, job: str, at: str, ats: str = "", fix_key: str = "") -> None:  # at "" = no trend
         g = groups[(kind, label)]
@@ -244,7 +251,7 @@ def bottlenecks(fills: list[dict[str, Any]], stops: list[dict[str, Any]], items:
         if t != ITEM_TYPE:  # our own items never feed back into the ranking
             add("waiting", t, str(it.get("JobID") or it.get("ID") or ""), str(it.get("Created") or "")[:10])
     out = [{"kind": k, "label": lb, "jobs": len(g["jobs"]), "ats": sorted(g["ats"]), "recent": len(g["recent"]),
-            "prior": len(g["prior"]), "fix": FIXES.get(g["fix_key"], FIXES.get(k, ""))}
+            "prior": len(g["prior"]), "fix": FIXES.get(g["fix_key"], FIXES.get(k, _FALLBACK))}
            for (k, lb), g in groups.items()]
     return sorted(out, key=lambda b: (b["kind"] in BENIGN, -b["jobs"], -b["recent"], b["kind"], b["label"]))
 
@@ -276,12 +283,15 @@ def maybe_analyze(s: Settings, today: date, *, force: bool = False) -> list[str]
     if not force and len(recs) - int(_state(s).get("analyzed_at_n") or 0) < c["sample_size"]:
         return None
     open_fps = {str(it.get("Detail") or "") for it in _open_items(s) if it.get("Type") == ITEM_TYPE}
-    raised = []
+    seen = dict(_state(s).get("raised") or {})  # fp -> jobs hit when last raised: a done item comes back only
+    raised = []                                  # once the problem hits min_jobs more jobs
     for b in bottlenecks(recs, [], [], today):  # real attempts only: legacy summaries never raise an item
         fp = f"fp:{b['kind']}|{b['label']}"[:200]
-        if b["kind"] != "consent_left" and b["jobs"] >= c["min_jobs"] and fp not in open_fps:
+        if (b["kind"] != "consent_left" and fp not in open_fps
+                and b["jobs"] - int(seen.get(fp) or 0) >= c["min_jobs"]):
             raised.append(add_action(s, _what(b), ITEM_TYPE, priority="L", detail=fp))
-    _save(s, analyzed_at_n=len(recs))
+            seen[fp] = b["jobs"]
+    _save(s, analyzed_at_n=len(recs), raised=seen)
     return raised
 
 
