@@ -42,6 +42,7 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 | Job alerts | Turns LinkedIn job-alert emails in Gmail into company boards for scout. | `/job-alerts` | |
 | Company boards | Finds the Greenhouse/Ashby/Lever board for a company name. | `careeros company find-board <name>` | |
 | Add one job | Adds a posting by URL, or from alert-email JSON. | `careeros job add <url>`; `careeros job describe <id> --text-file <path>` | |
+| Add from a screenshot | Reads a posting screenshot, finds the real URL, adds the job, prepares it, stages the application and drafts outreach, then lists what to approve. | Send the screenshot in chat; `/add-job` | |
 | Check any job | Score a pasted posting without scouting it. | Paste it in chat, run `/score-job` | REQ-114 |
 | Job list and detail | Lists jobs by status; shows one job's documents, score, safety. | `careeros jobs list [--status queued]`, `careeros job show <id>`; UI Jobs | REQ-128, REQ-129 |
 | Search filters | Shows every filter, its value, and how many postings each removed. | Say "only remote jobs posted in the last 14 days"; Search tab of `careeros view` | |
