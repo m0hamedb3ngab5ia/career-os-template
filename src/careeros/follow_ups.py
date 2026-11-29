@@ -1,6 +1,7 @@
 """Follow-up nudges (yield model step 4). One open `follow_up` Action Item per applied job with no reply after
-`follow_ups.after_days` (pipeline.yaml, default 7), and one per job whose sent outreach has had no answer for as
-long. Deduped by job + kind (a marker in Detail). Closed when the job's status moves past `applied` or the contact
+`follow_ups.after_days` (pipeline.yaml, default 2), and one per job whose sent outreach has had no answer for as
+long; a second outreach nudge only when `follow_ups.second_after_days` > 0 (default 0: one follow-up for a cold
+contact, follow-up standard 2026-11-28). Deduped by job + kind (a marker in Detail). Closed when the job's status moves past `applied` or the contact
 replied. Runs in `careeros tick`; suggest-only, nothing is sent."""
 from __future__ import annotations
 
@@ -19,9 +20,17 @@ APPLIED, OUTREACH, OUTREACH14 = "follow_up:applied", "follow_up:outreach", "foll
 
 def after_days(s: Settings) -> int:
     try:
-        return max(1, int((s.pipeline.get("follow_ups") or {}).get("after_days", 7)))
+        return max(1, int((s.pipeline.get("follow_ups") or {}).get("after_days", 2)))
     except (TypeError, ValueError):
-        return 7
+        return 2
+
+
+def second_after_days(s: Settings) -> int:
+    """Days after the send the second follow-up (`followup_14d`, legacy name) is due; 0 = none (the default)."""
+    try:
+        return max(0, int((s.pipeline.get("follow_ups") or {}).get("second_after_days", 0)))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _day(v: Any) -> date | None:
@@ -39,33 +48,35 @@ def _json(path) -> dict[str, Any]:
     return d if isinstance(d, dict) else {}
 
 
-def _outreach_stages(store: Store, job_id: str) -> list[tuple[str, date, int]]:
+def _outreach_stages(store: Store, job_id: str, second: int = 0) -> list[tuple[str, date, int]]:
     """Outreach nudges this job wants, each as (marker, send date, days after the send; 0 = after_days). Per draft:
-    the 7d nudge until `followup_7d_sent_at` is set, then (if a 14d text exists) the 14d one. Any reply stops all."""
+    the first nudge until `followup_7d_sent_at` is set, then (only if `second` > 0 and a 14d text exists) the second
+    one, `second` days after the send. Any reply stops all."""
     d = store.job_dir(job_id)
     drafts = [x for x in _json(d / "outreach.json").get("drafts") or [] if isinstance(x, dict) and x.get("sent") is True]
     contacts = [c for c in _json(d / "contacts.json").get("contacts") or [] if isinstance(c, dict)]
     if not drafts or any(x.get("replied") for x in drafts) or any(c.get("replied") for c in contacts):
         return []
     first = [x for x in drafts if not x.get("followup_7d_sent_at")]
-    late = [x for x in drafts if x.get("followup_7d_sent_at") and x.get("followup_14d") and not x.get("followup_14d_sent_at")]
+    late = [x for x in drafts if second and x.get("followup_7d_sent_at") and x.get("followup_14d")
+            and not x.get("followup_14d_sent_at")]
     out = []
-    for stage, pool, days in ((OUTREACH, first, 0), (OUTREACH14, late, 14)):
+    for stage, pool, days in ((OUTREACH, first, 0), (OUTREACH14, late, second)):
         since = min((x for x in (_day(y.get("sent_at") or y.get("sent_date")) for y in pool) if x), default=None)
         if since:
             out.append((stage, since, days))
     return out
 
 
-def _outreach_wait(store: Store, job_id: str) -> date | None:
+def _outreach_wait(store: Store, job_id: str, second: int = 0) -> date | None:
     """Date of the oldest sent, unanswered message still waiting on a nudge, else None (the digest's days waiting)."""
-    return min((x[1] for x in _outreach_stages(store, job_id)), default=None)
+    return min((x[1] for x in _outreach_stages(store, job_id, second)), default=None)
 
 
 def contact_rows(store: Store, s: Settings) -> list[dict[str, Any]]:
     """Contacts-sheet rows from every outreach.json (user 2026-11-19): who was reached, did the email land, when to
     follow up. Rows are keyed by sheet headers; `Tracker.sync_contacts` writes them."""
-    n, out = after_days(s), []
+    n, n2, out = after_days(s), second_after_days(s), []
     for f in sorted(store.jobs_dir.glob("*/outreach.json")):
         company = _json(f.parent / "posting.json").get("company") or ""
         for d in _json(f).get("drafts") or []:
@@ -74,8 +85,9 @@ def contact_rows(store: Store, s: Settings) -> list[dict[str, Any]]:
             bounces, sent, reason = len(d.get("bounced") or []), d.get("sent") is True, str(d.get("hold_reason") or "")
             when = _day(d.get("sent_at") or d.get("sent_date"))
             due = when + timedelta(days=n) if sent and when and not d.get("followup_7d_sent_at") else None
-            if sent and d.get("followup_7d_sent_at"):  # next one: 14d after the send, only if its text exists
-                due = when + timedelta(days=14) if when and d.get("followup_14d") and not d.get("followup_14d_sent_at") else None
+            if sent and d.get("followup_7d_sent_at"):  # next one: n2 days after the send, only if on and drafted
+                due = (when + timedelta(days=n2) if n2 and when and d.get("followup_14d")
+                       and not d.get("followup_14d_sent_at") else None)
             if sent:
                 who = "replied" if d.get("replied") else "contacted"
                 mail = "delivered" + (f" after {bounces} bounce{'s' * (bounces > 1)}" if bounces else "")
@@ -109,7 +121,7 @@ def raise_follow_ups(s: Settings, today: date | None = None) -> list[str]:
         since = _day(j.get("DateApplied"))
         if since and (today - since).days >= n:
             want[(jid, APPLIED)] = (f"No reply in {(today - since).days} days. Send a short follow-up.", since)
-        for stage, sent, days in _outreach_stages(store, jid):
+        for stage, sent, days in _outreach_stages(store, jid, second_after_days(s)):
             if (today - sent).days >= (days or n):
                 what = "Your follow-up got no answer either" if stage == OUTREACH14 else "Your message got no answer"
                 want[(jid, stage)] = (f"{what} in {(today - sent).days} days. Send a nudge.", sent)

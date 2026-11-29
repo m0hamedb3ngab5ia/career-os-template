@@ -324,7 +324,9 @@ def _follow_rows(items: list[dict[str, Any]], jobs: dict[str, dict[str, Any]], s
             parts.append(f"{verb} {who} {_d(since_out)}")
         parts.append(f"no reply ({_days(n)})" if since else "no reply yet")
         note = " \u00b7 ".join(parts)
-        nxt = next(((d, k) for d in drafts for k in ("7d", "14d")
+        from careeros.follow_ups import second_after_days
+        kinds = ("7d", "14d") if second_after_days(s) else ("7d",)
+        nxt = next(((d, k) for d in drafts for k in kinds
                     if d.get(f"followup_{k}") and not d.get(f"followup_{k}_sent_at") and (k == "7d" or d.get("followup_7d_sent_at"))), None)
         ready = nxt is not None
         if nxt:

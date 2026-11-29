@@ -337,3 +337,19 @@ def test_cli_outreach_qa_reads_required_lines(settings, monkeypatch):
     cli.cmd_outreach_qa(argparse.Namespace(job_id=p.job_id, contact=None, line=None))
     d = json.loads(path.read_text())["drafts"][0]
     assert d["qa_pass"] is False and any("missing required line" in x for x in d["qa_problems"])
+
+
+def test_gate_banned_phrases_cover_linkedin_note_and_message():
+    """LinkedIn standard 2026-11-28: "great fit" is banned in notes and messages too, not only the email body."""
+    for field in ("linkedin_note", "linkedin_message"):
+        d = {**GOOD, field: "Hi Sam, I think I'd be a great fit for the team."}
+        assert any("banned phrase: great fit" in p for p in h.draft_problems(d, ["great fit"])), field
+
+
+def test_gate_linkedin_banned_phrases_only_hit_linkedin_text():
+    """`outreach.linkedin_banned_phrases`: lines the email standard keeps but LinkedIn drops (no room at 300 chars)."""
+    hope = "I hope this message finds you well."
+    email = {**GOOD, "email": {**GOOD["email"], "body": f"{hope} " + GOOD["email"]["body"]}}
+    assert h.draft_problems(email, [], linkedin_banned=[hope]) == []
+    msg = {**GOOD, "linkedin_message": f"Hi Sam, {hope} I build stock-record tools."}
+    assert any("banned phrase (LinkedIn)" in p for p in h.draft_problems(msg, [], linkedin_banned=[hope]))

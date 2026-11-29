@@ -232,8 +232,8 @@ def test_followup_refusals(patch, msg):
 def test_followup_refuses_when_contact_replied_and_warns_when_early():
     with pytest.raises(o.SendError, match="replied"):
         o.followup_check(SENT, "7d", replied=True, today=date(2026, 11, 20))
-    assert "before the due date (2026-11-17)" in o.followup_check(SENT, "7d", today=date(2026, 11, 12))[0]
-    assert o.followup_check(SENT, "7d", today=date(2026, 11, 17)) == []
+    assert "before the due date (2026-11-12)" in o.followup_check(SENT, "7d", today=date(2026, 11, 11))[0]
+    assert o.followup_check(SENT, "7d", today=date(2026, 11, 12)) == []
 
 
 def test_followup_threads_with_stored_message_id():
@@ -310,3 +310,14 @@ def test_followup_lookup_matches_non_ascii_subject():
     box = SentBox()
     d = {**SENT, "email": {**SENT["email"], "subject": "Other — résumé"}}
     assert o.find_message_id("me@x.com", "pw", d, imap=box) == "<old@mail.gmail.com>"
+
+
+def test_second_followup_refused_when_off_and_due_from_config():
+    """Follow-up standard 2026-11-28: one follow-up for a cold contact; the second exists only when
+    `follow_ups.second_after_days` > 0, and is due that many days after the send."""
+    d = {**SENT, "followup_7d_sent_at": "2026-11-12"}
+    with pytest.raises(o.SendError, match="second_after_days"):
+        o.followup_check(d, "14d", today=date(2026, 11, 30))
+    assert o.followup_due(d, "14d", second_after_days=10) == date(2026, 11, 20)
+    assert o.followup_check(d, "14d", second_after_days=10, today=date(2026, 11, 20)) == []
+    assert o.followup_due(SENT, "7d") == date(2026, 11, 12)  # 2 days after the send by default

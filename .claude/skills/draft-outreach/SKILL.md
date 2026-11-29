@@ -1,6 +1,6 @@
 ---
 name: draft-outreach
-description: Draft (never send) per-contact outreach for a job dir from contacts.json: LinkedIn connection note (<=300 chars), LinkedIn message, cold email subject+body, and 7-day/14-day follow-ups, in the candidate's voice using only profile bullet/narrative ids. Writes outreach.json.
+description: Draft (never send) per-contact outreach for a job dir from contacts.json: LinkedIn connection note (<=300 chars), LinkedIn message, cold email subject+body, and one follow-up (a second only when config turns it on), in the candidate's voice using only profile bullet/narrative ids. Writes outreach.json.
 ---
 
 # draft-outreach
@@ -83,20 +83,23 @@ referral drafts only; skip reading it and skip `careeros outreach check` (it exi
 For each entry in `contacts.json.contacts` produce:
 
 1. `linkedin_note` (<= 300 characters including spaces; count precisely): who + one proof + why this
-   team + "would like to connect". No links.
-2. `linkedin_message` (60-120 words): after connecting. Fact about their team, one proof with a
-   number, the ask (15-min chat or "would you be the right person to ask about <role>?").
+   team + "would like to connect". No links. The approved `profile/voice/linkedin_standard.md` wins on shape and
+   wording; no self-grade ("great fit": qa.yaml `banned_phrases` gates notes and messages too).
+2. `linkedin_message` (60-120 words, or the standard's length): after connecting. Fact about their team, one proof,
+   the ask (15-min chat or "would you be the right person to ask about <role>?"). Never open with the email's
+   "I hope this message finds you well" (qa.yaml `outreach.linkedin_banned_phrases`).
 3. `email`: written to the email standard (rule 2.1), cold or after applying. `subject` <= 60 chars, e.g.
    "<role> at <company>". `to` = `contact.email` if verified else
    the first `email_candidates` entry with `to_confidence` copied from `email_confidence`.
-4. `followup_7d` (40-70 words, 3-4 sentences): same human voice rules as the main email: warm, short, plain words. Reference
+Timing: pipeline.yaml `follow_ups.after_days` (default 2) after the send for the first follow-up; a second only when
+`follow_ups.second_after_days` > 0 (default 0: one follow-up for a cold contact). The field names `followup_7d` /
+`followup_14d` are legacy names for first / second, not the delay.
+4. `followup_7d` (the first follow-up; 40-70 words, 3-4 sentences): same human voice rules as the main email: warm, short, plain words. Reference
    the first email, add one new point or restate the ask once. No guilt-trip, no "just bumping this", no "following up on my
    previous email". Sent by `careeros outreach send <job> --contact X --followup 7d --yes` as a reply in the same thread.
-5. `followup_14d` (30-70 words, 3-4 sentences): the last one. It takes a genuinely different angle from the first email and
-   the 7d one: a new proof point or a different, smaller ask (e.g. "who is the right person?"), never a restatement. Polite,
-   leaves the door open, no guilt. Write it for every contact that has an email; it only goes out if there is still no reply.
-   Rules (vendor cold-email data, Belkins 2026, Gong): at most 2 follow-ups per contact, never a 3rd email (more steps raise
-   spam and unsubscribe rates); follow-ups at most 70 words. Best send window is Tue-Thu, 8am-12pm in the recipient's time
+5. `followup_14d` (the second follow-up; 30-70 words): leave it null unless `follow_ups.second_after_days` > 0. When on:
+   the last one, a genuinely different angle (a new proof point or a smaller ask, e.g. "who is the right person?"), never
+   a restatement; it only goes out if there is still no reply. Never a 3rd email; follow-ups at most 70 words. Best send window is Tue-Thu, 8am-12pm in the recipient's time
    zone (`outreach send --followup` only hints when outside it).
    A recruiter with no verified email still gets `linkedin_note` + `linkedin_message` (the LinkedIn variant, about half
    the length of the email).
@@ -116,7 +119,7 @@ For each contact `outreach check` marks `manual: true`:
 ### 3b. Follow-ups only (already-sent drafts with null follow-ups)
 
 Input: `/draft-outreach <id> follow-ups`, or any job whose `outreach.json` has `sent: true` drafts with `followup_7d` /
-`followup_14d` null. Fill only those two fields, only for sent, non-bounced, unreplied, non-manual drafts with an email, and
+`followup_14d` null. Fill only those two fields (`followup_14d` only when the second follow-up is on), only for sent, non-bounced, unreplied, non-manual drafts with an email, and
 touch nothing else (not `email`, `sent*`, `qa_*`, `message_id`). Read the draft's `email.body` first so the follow-up
 references it and adds something new (steps 4-5). Skip a field that is already set. Then run `careeros outreach qa <id>`.
 

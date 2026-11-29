@@ -165,8 +165,9 @@ def missing_lines(body: str, required: list[str]) -> list[str]:
 
 
 def draft_problems(d: dict[str, Any], banned: list[str], max_words: int = MAX_WORDS,
-                   required: list[str] = ()) -> list[str]:
-    """Deterministic gate for one outreach draft. [] = passes."""
+                   required: list[str] = (), linkedin_banned: list[str] = ()) -> list[str]:
+    """Deterministic gate for one outreach draft. [] = passes. `banned` covers every sendable text (email, LinkedIn
+    note and message); `linkedin_banned` (qa.yaml outreach.linkedin_banned_phrases) only the LinkedIn ones."""
     em = d.get("email") if isinstance(d.get("email"), dict) else {}
     body = final_body(d) if em.get("body") else str(d.get("linkedin_message") or "")  # as sent, your_line included
     out = []
@@ -177,8 +178,10 @@ def draft_problems(d: dict[str, Any], banned: list[str], max_words: int = MAX_WO
         out.append(f"too long: {n} words, limit {max_words}")
     if em.get("body") and not d.get("candidate_edited"):  # the email standard's fixed lines
         out += [f"missing required line: {x}" for x in missing_lines(em["body"], list(required))]
-    low = body.lower()
-    out += [f"banned phrase: {b}" for b in banned if b and b.lower() in low]
+    linked = flat_text(" ".join(str(d.get(f) or "") for f in ("linkedin_note", "linkedin_message")))
+    every = flat_text(body) + " " + linked
+    out += [f"banned phrase: {b}" for b in banned if b and flat_text(b) in every]
+    out += [f"banned phrase (LinkedIn): {b}" for b in linkedin_banned if b and flat_text(b).rstrip(".") in linked]
     facts = [f for f in d.get("facts_used") or [] if isinstance(f, dict) and str(f.get("fact") or "").strip()]
     if not facts and not str(d.get("fact_source") or "").strip():
         out.append("no sourced fact (facts_used) from the posting or company")
@@ -204,14 +207,14 @@ def draft_ready(d: dict[str, Any]) -> bool:
 
 
 def gate_outreach(data: dict[str, Any], banned: list[str], max_words: int = MAX_WORDS,
-                  required: list[str] = ()) -> list[str]:
+                  required: list[str] = (), linkedin_banned: list[str] = ()) -> list[str]:
     """Stamps `qa_pass`, `qa_problems`, `ready` on every draft (and ensures an empty `your_line`). Returns problems."""
     allp = []
     for d in data.get("drafts") or []:
         if not isinstance(d, dict):
             continue
         d.setdefault("your_line", "")
-        probs = draft_problems(d, banned, max_words, required)
+        probs = draft_problems(d, banned, max_words, required, linkedin_banned)
         d.update(qa_pass=not probs, qa_problems=probs)
         d["ready"] = draft_ready(d)
         allp += [f"{d.get('contact') or '?'}: {x}" for x in probs]

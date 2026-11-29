@@ -116,17 +116,18 @@ def send_now(frm: str, password: str, d: dict[str, Any], resume: Path | None, na
 KINDS = ("7d", "14d")
 
 
-def followup_due(d: dict[str, Any], kind: str, after_days: int = 7) -> date | None:
-    """Day a follow-up is due: the 7d one `after_days` after the send, the 14d one 14 days after the send."""
+def followup_due(d: dict[str, Any], kind: str, after_days: int = 2, second_after_days: int = 0) -> date | None:
+    """Day a follow-up is due: the first (`7d`, legacy name) `after_days` after the send, the second (`14d`)
+    `second_after_days` after it (pipeline.yaml `follow_ups`; 0 = no second follow-up)."""
     try:
         sent = datetime.fromisoformat(str(d.get("sent_at") or d.get("sent_date"))[:10]).date()
     except ValueError:
         return None
-    return sent + timedelta(days=14 if kind == "14d" else after_days)
+    return sent + timedelta(days=second_after_days if kind == "14d" else after_days)
 
 
-def followup_check(d: dict[str, Any], kind: str, *, replied: bool = False, after_days: int = 7,
-                   today: date | None = None) -> list[str]:
+def followup_check(d: dict[str, Any], kind: str, *, replied: bool = False, after_days: int = 2,
+                   second_after_days: int = 0, today: date | None = None) -> list[str]:
     """Refuses (SendError) a follow-up that should not go out; returns warnings (e.g. sent before the due date)."""
     who = d.get("contact")
     if not d.get("sent"):
@@ -135,13 +136,16 @@ def followup_check(d: dict[str, Any], kind: str, *, replied: bool = False, after
         raise SendError(f"{who}: the latest attempt to {d.get('to')} bounced; no follow-up to an address that failed")
     if replied or d.get("replied"):
         raise SendError(f"{who}: already replied; no follow-up")
+    if kind == "14d" and second_after_days <= 0:
+        raise SendError(f"{who}: one follow-up for a cold contact; a second one needs pipeline.yaml "
+                        "follow_ups.second_after_days > 0")
     if d.get(f"followup_{kind}_sent_at"):
         raise SendError(f"{who}: the {kind} follow-up was already sent on {d[f'followup_{kind}_sent_at']}")
     if not str(d.get(f"followup_{kind}") or "").strip():
         raise SendError(f"{who}: no {kind} follow-up text; run /draft-outreach follow-ups for this job")
     if not d.get("to"):
         raise SendError(f"{who}: no email address on the draft")
-    due = followup_due(d, kind, after_days)
+    due = followup_due(d, kind, after_days, second_after_days)
     if due and (today or date.today()) < due:
         return [f"sent before the due date ({due.isoformat()})"]
     return []
@@ -188,10 +192,12 @@ def build_followup(frm: str, d: dict[str, Any], kind: str, message_id: str | Non
 
 
 def send_followup(frm: str, password: str, d: dict[str, Any], kind: str, *, yes: bool, replied: bool = False,
-                  after_days: int = 7, smtp: Callable[..., None] | None = None, today: date | None = None,
+                  after_days: int = 2, second_after_days: int = 0, smtp: Callable[..., None] | None = None,
+                  today: date | None = None,
                   imap: Callable[[str], Any] = imaplib.IMAP4_SSL, now: datetime | None = None) -> list[str]:
     """Sends the follow-up as a reply in the original thread; records `followup_<kind>_sent_at`. Returns notes."""
-    notes = followup_check(d, kind, replied=replied, after_days=after_days, today=today)
+    notes = followup_check(d, kind, replied=replied, after_days=after_days, second_after_days=second_after_days,
+                           today=today)
     if not yes:
         raise SendError(f"{WARNING} Re-run with --yes to send.")
     hint = window_hint(now)

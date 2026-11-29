@@ -21,6 +21,7 @@ def _sheet(tr):
 
 
 def test_contact_rows_track_reach_email_and_follow_up(settings):
+    settings.pipeline["follow_ups"] = {"after_days": 7}  # dates below assume a 7-day nudge
     tr = Tracker(settings=settings)
     tr.init()
     p = Posting(company="Nimbus", title="Engineer", ats="greenhouse", ats_job_id="1", description_text="x",

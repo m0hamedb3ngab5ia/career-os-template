@@ -31,8 +31,10 @@ credentials:                               # reusable default: fine to keep
                                            # macOS login keychain (`security`), the file keeps only username/notes
 
 follow_ups:                                # reusable default: fine to keep
-  after_days: 7                            # 7: days without a reply before `careeros tick` raises a
+  after_days: 2                            # 2 (Recommended): days without a reply before `careeros tick` raises a
                                            # "follow up" Action Item (applied jobs, sent outreach). Nothing is sent
+  second_after_days: 0                     # 0 (Recommended): one follow-up for a cold contact | N: a second
+                                           # follow-up (`followup_14d`) N days after the first email
   reach_out_window_days: 14                # 14: applied jobs newer than this get one "reach out" Action Item
                                            # until you mark outreach sent (`careeros outreach sent <job>`)
 

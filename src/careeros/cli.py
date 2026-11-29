@@ -1745,9 +1745,9 @@ def _outreach_followup(args: argparse.Namespace, s: Any, store: Store, path: Pat
 
     from careeros import notify
     from careeros import outreach_send as osend
-    from careeros.follow_ups import after_days
+    from careeros.follow_ups import after_days, second_after_days
 
-    kind = args.followup
+    kind, days = args.followup, {"after_days": after_days(s), "second_after_days": second_after_days(s)}
     try:
         cs = json.loads((store.job_dir(args.job_id) / "contacts.json").read_text(encoding="utf-8")).get("contacts") or []
     except (OSError, ValueError, AttributeError):
@@ -1756,7 +1756,7 @@ def _outreach_followup(args: argparse.Namespace, s: Any, store: Store, path: Pat
                   for c in cs)
     try:
         if getattr(args, "dry_run", False):
-            notes = osend.followup_check(d, kind, replied=replied, after_days=after_days(s))
+            notes = osend.followup_check(d, kind, replied=replied, **days)
             m = osend.build_followup("(you)", d, kind, d.get("message_id"))
             print(f"[dry run] To: {m['To']}\nSubject: {m['Subject']}\nThreading: "
                   + (f"In-Reply-To {m['In-Reply-To']}" if m["In-Reply-To"] else "looked up in Sent Mail at send time")
@@ -1768,7 +1768,7 @@ def _outreach_followup(args: argparse.Namespace, s: Any, store: Store, path: Pat
             print(osend.WARNING + " Re-run with --yes to send.", file=sys.stderr)
             return 1
         frm, pw, _ = _outreach_ctx(s)
-        notes = osend.send_followup(frm, pw, d, kind, yes=True, replied=replied, after_days=after_days(s))
+        notes = osend.send_followup(frm, pw, d, kind, yes=True, replied=replied, **days)
     except (osend.SendError, notify.NotifyError, smtplib.SMTPException, imaplib.IMAP4.error, OSError) as e:
         print(f"outreach send: {e}", file=sys.stderr)
         return 1
@@ -1838,7 +1838,8 @@ def cmd_outreach_qa(args: argparse.Namespace) -> int:
     ocfg = s.qa.get("outreach") if isinstance(s.qa.get("outreach"), dict) else {}
     probs = ho.gate_outreach(data, [str(b) for b in (s.qa.get("banned_phrases") or [])],
                              int(ocfg.get("after_apply_max_words") or ho.MAX_WORDS),
-                             [str(x) for x in (ocfg.get("email_required_lines") or [])])
+                             [str(x) for x in (ocfg.get("email_required_lines") or [])],
+                             [str(x) for x in (ocfg.get("linkedin_banned_phrases") or [])])
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     for d in data.get("drafts") or []:
         if isinstance(d, dict):
@@ -3002,7 +3003,8 @@ def build_parser() -> argparse.ArgumentParser:
     osd.add_argument("--contact", required=True)
     osd.add_argument("--yes", action="store_true", help="you approved this send; guessed addresses can bounce")
     osd.add_argument("--followup", nargs="?", const="7d", choices=["7d", "14d"],
-                     help="send the 7d (default) or 14d follow-up as a reply in the first email's thread (no résumé)")
+                     help="send the first (7d, default) or second (14d; needs follow_ups.second_after_days) follow-up "
+                          "as a reply in the first email's thread (no résumé)")
     osd.add_argument("--dry-run", action="store_true", help="with --followup: show the email, send nothing")
     osd.set_defaults(fn=cmd_outreach_send, sync_contacts=True)
     oqa = outs.add_parser("qa", help="gate outreach drafts, optionally add your own line (--line); prints the one-click compose link")
