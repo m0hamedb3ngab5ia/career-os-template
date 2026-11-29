@@ -53,8 +53,8 @@ def test_e2e_017_02_freshest_highest_first_stale_last(settings, store):
     rec, inv = score_run(settings, per_scan=3)
     assert [c["job_id"] for c in inv.calls] == [a80, a60, a40]
     assert rec["stop_reason"] == "budget_reached"
-    dry, _ = score_run(settings, dry_run=True)  # stale ones queue after every fresh one, never dropped
-    assert dry["scoring"]["queue"] == 2 and [r["job_id"] for r in dry["selected"]] == [s95, s90]
+    dry, _ = score_run(settings, dry_run=True)  # stale ones queue after every fresh one, never dropped; newest first
+    assert dry["scoring"]["queue"] == 2 and [r["job_id"] for r in dry["selected"]] == [s90, s95]
 
 
 def test_req_134_example_takes_the_two_fresh_jobs(settings, store):

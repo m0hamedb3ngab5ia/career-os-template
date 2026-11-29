@@ -1,6 +1,6 @@
 ---
 name: today
-description: Print the candidate's dashboard in chat, at most 25 lines. Shows what needs them, what is in flight, the top queued jobs by fit and the last run, using read-only CLI calls.
+description: Print the candidate's dashboard in chat, at most 25 lines. Shows what needs them, what is in flight, the top queued jobs (newest posted first, then fit) and the last run, using read-only CLI calls.
 ---
 
 # today
@@ -14,7 +14,7 @@ Run each command once from the repo root. If one fails, print "n/a: <first error
 2. `.venv/bin/careeros jobs list --status needs_review`: jobs waiting for the candidate.
 3. `.venv/bin/careeros action list`: open Action Items (count, plus the 5 highest priority).
 4. For the in-flight counts run `.venv/bin/careeros jobs list --status found --status scored --status queued --status prepared --status applied --status screening --status interview --json`
-   and count by `status`. For the top queued jobs run `.venv/bin/careeros jobs list --status queued --json` and sort by `fit`.
+   and count by `status`. For the top queued jobs run `.venv/bin/careeros jobs list --status queued --json` and sort by post day (newest first; read `posted_at` / `first_published` from `data/jobs/<id>/posting.json`), then `fit`. Freshness first: newer postings beat better fit.
 5. `.venv/bin/careeros run list --limit 1`: the last run's kind, outcome and time.
 6. `.venv/bin/careeros network match --json`: open jobs (scored..needs_review) where the candidate has a 1st-degree
    LinkedIn connection. Exit 1 = no network imported: skip the group.
@@ -22,7 +22,7 @@ Run each command once from the repo root. If one fails, print "n/a: <first error
 Print at most 25 lines, in this order:
 - **Needs you**: open Action Items (count, top 5 as one line each) and needs_review jobs (company, title, id).
 - **In flight**: one line of `status: n` pairs, only non-zero.
-- **Queued, best fit first**: top 5, one line each: `fit  company  title  id`.
+- **Queued, newest first**: top 5, one line each: `posted  fit  company  title  id`; append `URGENT` when posted under 3 days ago (`runs.ranking.urgent_post_days`).
 - **Referrals**: count, then top 3 by fit: `fit  company  title  id  <first connection name> (<position>)`.
 - **Last run**: kind, outcome, when.
 - A last line naming the one next step (for example `/prepare-job <id>`), or "nothing waiting".

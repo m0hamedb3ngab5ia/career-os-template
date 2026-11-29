@@ -154,7 +154,7 @@ Python decides what to work on and when to stop; the LLM only does one skill on 
 | Module | Does |
 |---|---|
 | `config.py` | `pipeline.yaml: runs` + `llm`, validated (a malformed budget is a ConfigError: runs never guess) |
-| `ranking.py` | pure ranking with a `why` per job: freshness (full weight under `fresh_hours`, linear to 0 at `stale_days`) + dream bonus + deadline bonus + fit × `fit_weight` (prepare only) + retry bonus. Prepare runs keep the company gate's fit-first order inside each company |
+| `ranking.py` | pure ranking with a `why` per job, **freshness first**: newest post day first (`age_bucket_days`, 1, Recommended; undated last; 0 = points only), then points: freshness (full weight under `fresh_hours`, linear to 0 at `stale_days`) + dream bonus + deadline bonus + fit × `fit_weight` (prepare only) + retry bonus. Prepare runs keep the company gate's fit-first order inside each company |
 | `runner.py` | the loop: rank → write `queue-<kind>.json` (dry run stops here) → global runner lock → preflight (pause, `careeros doctor`) → per job: job lock, headless call, classify, record; `runs.parallel.score: N` runs up to N score jobs in a thread pool (launch decisions and tallies stay on the loop thread, status/tracker writes and the run record under one lock; prepare/apply stay sequential), release |
 | `headless.py` | builds the command, streams events, validates the `RESULT:` line (job id, `decision` for score, `status` for prepare), classifies the outcome |
 | `service.py` | `run_batch`, what the CLI and the scheduler call: retry-once + Action Item, company gate before each prepare, daily-cap stop |
@@ -223,7 +223,7 @@ Tier A; a Tier A job is never refused at the apply stage.
 absolute paths, a PATH with the `claude` it found, logs to `data/runs/launchd.out.log` / `launchd.err.log`) that
 runs `careeros tick` every `schedule.tick_minutes` (15, Recommended). It is a per-user agent, not a daemon: it runs
 as the candidate, with their Claude Code login, and only while they are logged in. A tick is idempotent
-(`data/runs/tick.lock`, never waits) and runs what `schedule.jobs` says is due, in order: scout (every 3 h),
+(`data/runs/tick.lock`, never waits) and runs what `schedule.jobs` says is due, in order: scout (every 3 h), scout_targets (every hour: only watched companies' boards, `companies.yaml: dream_list` + `boards[].watch: true`; a new posting there under `notify.day_one_hours` (24) old gets a Today item + urgent email right away, before scoring),
 inbox_sync (08:00 and 18:00, **off** until the inbox-sync skill is finished), score (nightly 01:00), prepare (nightly
 02:00), prune (weekly), all Recommended. A job runs every N hours / days or at times of day (`at: ["HH:MM"]`, local);
 a time-of-day job never fires on the first tick after install, only at its next slot. Quiet hours (09:00 to 18:00,

@@ -6,12 +6,14 @@ fields); Mark done / Undo go through /api/actions/{id}/done|reopen.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone, tzinfo
+from datetime import date, datetime, time, timezone, tzinfo
 from typing import Any, Collection
 
 from typing_extensions import TypedDict
 
 from careeros.config import ConfigError
+from careeros.runs.config import ranking_or_default
+from careeros.runs.ranking import age_bucket, is_urgent
 from careeros.ui.services.actions import ActionItem
 from careeros.ui.services.jobs import JobListItem
 
@@ -104,10 +106,11 @@ def prepare_queue(settings: Any, ix: Any, now: datetime) -> PrepareQueue:
 
 TOP_PICKS = 5
 TOP_PICK_DAYS = 14
+PICK_POOL = 50   # best-fit candidates re-sorted newest post day first
 
 
-def top_picks(ix: Any, now: datetime, *, closed: list[str], n: int = TOP_PICKS,
-              keep: Collection[str] = ()) -> list[JobListItem]:
+def top_picks(ix: Any, now: datetime, *, closed: list[str], n: int = TOP_PICKS, keep: Collection[str] = (),
+              bucket_days: float = 1, urgent_days: float = 3) -> list[JobListItem]:
     """REQ-127: the first `n` of the Jobs Recommended tab (same clause, fit first), new (found in the last
     TOP_PICK_DAYS days) and tier A/B. Fewer qualify → fewer cards (Q-025). Prepare ticks a job (selected=1), which
     takes it off Recommended: jobs in `keep` (started_ids) stay while not yet prepared (status found/scored), so
@@ -117,11 +120,29 @@ def top_picks(ix: Any, now: datetime, *, closed: list[str], n: int = TOP_PICKS,
     from careeros.ui.services import jobs
 
     since = (now - timedelta(days=TOP_PICK_DAYS)).date().isoformat()
-    kw: dict[str, Any] = dict(closed=closed, sort="-fit", limit=n, tier=["A", "B"], ranges={"found_at": (since, None)})
+    # ponytail: freshness first re-sorts the POOL best-fit recommended jobs; a fresh job outside the pool is missed.
+    # Upgrade: a posted_at sort in jobs.SORTS.
+    kw: dict[str, Any] = dict(closed=closed, sort="-fit", limit=PICK_POOL, tier=["A", "B"],
+                              ranges={"found_at": (since, None)})
     kept = jobs.list_jobs(ix, tab="saved", status=["found", "scored"], job_ids=list(keep), **kw)["items"] \
         if keep else []
     rec = jobs.list_jobs(ix, tab="recommended", **kw)["items"]
-    return sorted([*kept, *rec][:n], key=lambda r: -(r["fit"] or 0))
+    today = now.date()
+
+    def posted(r: JobListItem) -> date | None:
+        try:
+            return date.fromisoformat(str(r.get("posted_at") or "")[:10])
+        except ValueError:
+            return None
+
+    def bucket(r: JobListItem) -> float:
+        d = posted(r)
+        return age_bucket(datetime.combine(d, time()) if d else None, datetime.combine(today, time()), bucket_days)
+
+    out = sorted([*kept, *rec], key=lambda r: (bucket(r), -(r["fit"] or 0)))[:n]   # newest post day, then fit
+    for r in out:
+        r["urgent"] = is_urgent(posted(r), today, urgent_days)
+    return out
 
 
 def started_ids(settings: Any, rc: Any) -> set[str]:
@@ -187,7 +208,9 @@ def today(settings: Any, ix: Any, now: datetime, *, tz: tzinfo = timezone.utc,
           soon_hours: int = 48, closed: list[str] | None = None, keep: Collection[str] = ()) -> Today:
     from careeros.ui.services.jobs import with_reasons
 
-    picks = with_reasons(settings, top_picks(ix, now, closed=closed or [], keep=keep))
+    rk = ranking_or_default(settings)
+    picks = with_reasons(settings, top_picks(ix, now, closed=closed or [], keep=keep,
+                                             bucket_days=rk["age_bucket_days"], urgent_days=rk["urgent_post_days"]))
     return {"actions": open_actions(ix, now, tz, soon_hours), "prepare_queue": prepare_queue(settings, ix, now),
             "top_picks": picks, "outreach": outreach(settings, ix, closed=closed or []), "season": _season(settings, now)}
 

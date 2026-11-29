@@ -144,7 +144,7 @@ def test_queue_ranks_with_reason_chips(client, data):
 def test_schedule_status(client, fakes):
     s = client.get("/api/schedule").json()
     assert s["installed"] is False and s["loaded"] is False
-    assert [j["kind"] for j in s["jobs"]] == ["scout", "inbox_sync", "score", "prepare", "prune"]
+    assert [j["kind"] for j in s["jobs"]] == ["scout", "scout_targets", "inbox_sync", "score", "prepare", "prune"]
     assert s["inbox_ready"] is False
 
 

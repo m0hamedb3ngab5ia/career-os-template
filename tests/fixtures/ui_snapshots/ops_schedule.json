@@ -25,6 +25,17 @@
       "preset": null
     },
     {
+      "at": [],
+      "claude": false,
+      "enabled": true,
+      "every_minutes": 60.0,
+      "kind": "scout_targets",
+      "last_run": null,
+      "last_status": null,
+      "next": "<next>",
+      "preset": null
+    },
+    {
       "at": [
         "08:00",
         "18:00"
@@ -78,7 +89,7 @@
   ],
   "label": "com.careeros.tick",
   "last_tick": null,
-  "loaded": false,
+  "loaded": true,
   "paused": {
     "paused_at": "2026-09-24T15:00:00+00:00",
     "reason": "travelling",

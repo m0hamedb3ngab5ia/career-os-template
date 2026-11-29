@@ -31,7 +31,7 @@ from typing import Any
 
 from careeros.config import ConfigError
 
-JOB_KINDS = ("scout", "inbox_sync", "score", "prepare", "prune")
+JOB_KINDS = ("scout", "scout_targets", "inbox_sync", "score", "prepare", "prune")
 CLAUDE_KINDS = ("inbox_sync", "score", "prepare")
 SCHEDULE_KEYS = ("tick_minutes", "timezone", "quiet_hours", "missed_after_minutes", "missed_runs", "scout_quiet_hours",
                  "jobs", "launchd_label")
@@ -39,6 +39,7 @@ MISSED_RUNS = ("ask", "skip")   # ask (Recommended): one catch-up prompt; skip: 
 JOB_KEYS = ("enabled", "every_hours", "every_days", "at", "preset", "mcp_servers", "allowed_tools_extra")
 DEFAULT_JOBS: dict[str, dict[str, Any]] = {
     "scout": {"every_hours": 3},
+    "scout_targets": {"every_hours": 1},   # freshness first: only watched companies' boards (dream_list, watch: true)
     # Off until the inbox-sync skill is finished. Needs the Gmail MCP logged in: a run whose init event reports it
     # needs auth (or whose skill says gmail_mcp_unavailable) stops with auth_required.
     "inbox_sync": {"at": ["08:00", "18:00"], "enabled": False, "mcp_servers": ["gmail"],
@@ -216,7 +217,7 @@ def load_schedule(settings: Any) -> ScheduleConfig:
             block = {**{k: v for k, v in DEFAULT_JOBS[kind].items() if k in ("mcp_servers", "allowed_tools_extra")},
                      **given}
         c.jobs[kind] = _job(kind, block, PRESET_NAMES)
-    c.jobs["scout"].quiet = c.scout_quiet_hours
+    c.jobs["scout"].quiet = c.jobs["scout_targets"].quiet = c.scout_quiet_hours
     label = raw.get("launchd_label", DEFAULT_LABEL)
     if not isinstance(label, str) or not re.match(r"^[A-Za-z0-9._-]+$", label):
         raise _err(f".launchd_label must be a reverse-DNS name like {DEFAULT_LABEL}")

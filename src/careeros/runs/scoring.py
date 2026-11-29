@@ -1,6 +1,6 @@
 """Auto-scoring queue and budget (DEC-023, REQ-134, REQ-135): `pipeline.yaml: scoring`.
 
-Order: fresh postings before stale ones (older than `stale_days`), then quick match (`raw.prescore`, REQ-133)
+Order: post-age bucket first (`runs.ranking.age_bucket_days`, newest first; freshness first), then fresh postings before stale ones (older than `stale_days`), then quick match (`raw.prescore`, REQ-133)
 desc, then newest posted/found, then the run ranking. Jobs below `min_prescore` are not
 auto-scored; a job with no prescore yet is queued. Caps: `per_scan` jobs per run, `per_day` attempts per local
 day, counted from runs marked `daily_scoring`. `--job` / Score now runs skip all of this."""
@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from careeros.runs.config import _err, _num
+from careeros.runs.ranking import age_bucket
 
 DEFAULT_SCORING: dict[str, int] = {"per_scan": 150, "per_day": 300, "stale_days": 21, "min_prescore": 20}
 
@@ -29,7 +30,7 @@ def load_scoring_config(raw: Any) -> dict[str, int]:
 
 
 def order_queue(ranked: list[dict[str, Any]], meta: dict[str, tuple[int | None, datetime | None]],
-                now: datetime, scfg: dict[str, int]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+                now: datetime, scfg: dict[str, int], bucket_days: float = 0) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(queue, below-cutoff excluded). `meta`: job_id -> (prescore, posted_at); `ranked` is in rank order."""
     stale_at = now - timedelta(days=scfg["stale_days"])
     queue, below = [], []
@@ -43,7 +44,7 @@ def order_queue(ranked: list[dict[str, Any]], meta: dict[str, tuple[int | None, 
             queue.append(r)
     def key(r: dict[str, Any]) -> tuple:
         posted = meta[r["job_id"]][1]
-        return (bool(posted and posted < stale_at), -(r["prescore"] if r["prescore"] is not None else -1),
+        return (age_bucket(posted, now, bucket_days), bool(posted and posted < stale_at), -(r["prescore"] if r["prescore"] is not None else -1),
                 -posted.timestamp() if posted else 0, r["rank"])  # REQ-134: ties go newest posted/found first
     queue.sort(key=key)
     for i, r in enumerate(queue, 1):

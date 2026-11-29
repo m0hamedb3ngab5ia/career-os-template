@@ -307,7 +307,8 @@ def rank_records(settings: Settings, kind: str, cfg: RunsConfig, now: datetime, 
     if kind == "score" and not explicit:  # REQ-134; `--job` / Score now ignore order and cutoff
         from careeros.runs.scoring import DEFAULT_SCORING, order_queue
 
-        ranked, below = order_queue(ranked, meta, now, cfg.scoring or DEFAULT_SCORING)
+        ranked, below = order_queue(ranked, meta, now, cfg.scoring or DEFAULT_SCORING,
+                                     bucket_days=cfg.ranking.get("age_bucket_days", 0))
         excluded += below
     return ranked, excluded
 

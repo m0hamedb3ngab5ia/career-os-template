@@ -18,6 +18,8 @@ from typing import Any, Callable
 from careeros.config import Settings
 from careeros.follow_ups import APPLIED, OUTREACH, OUTREACH14, REACH, TYPE as FOLLOW, _outreach_wait
 from careeros.high_odds import REACH_FIRST, WHY
+from careeros.runs.config import ranking_or_default
+from careeros.runs.ranking import age_bucket, is_urgent
 from careeros.runs.store import RunStore
 from careeros.store import Store
 from careeros.tracker import Tracker
@@ -248,13 +250,25 @@ def _apply_section(s: Settings, c: dict[str, Any], jobs: dict[str, dict[str, Any
         if p is None or (_day(p.closes_at) and _day(p.closes_at) < today):
             continue
         cands.append((jid not in shown, int(j.get("Fit") or 0), str(j.get("DateFound") or ""), jid, p))
-    cands.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)   # not in an earlier email first, then best fit, then newest
+    rk = ranking_or_default(s)
+    def day(p: Any) -> date | None:
+        return _day(p.first_published or p.posted_at)
+
+    def bucket(p: Any) -> float:
+        d = day(p)
+        return age_bucket(datetime.combine(d, datetime.min.time()) if d else None,
+                          datetime.combine(today, datetime.min.time()), rk["age_bucket_days"])
+
+    # Not in an earlier email first, then newest post day (freshness first), then best fit, then newest found.
+    cands.sort(key=lambda x: x[2], reverse=True)
+    cands.sort(key=lambda x: (not x[0], bucket(x[4]), -x[1]))
     top = cands[:min(c["apply_max"], c["section_max"])]
-    rows = [_job_row(p, f"fit {fit}" if fit else "", "ready" if _ready(store, jid) else "", s=s,
-                     note=_fresh(p.posted_at, found, today)) for _, fit, found, jid, p in top]
+    rows = [_job_row(p, "urgent" if is_urgent(day(p), today, rk["urgent_post_days"]) else "",
+                     f"fit {fit}" if fit else "", "ready" if _ready(store, jid) else "", s=s,
+                     note=_fresh(p.first_published or p.posted_at, found, today)) for _, fit, found, jid, p in top]
     for r, (_, _, _, jid, p) in zip(rows, top):
         r.prompt = _prompt(c, "apply", title=p.title, company=p.company, job=jid)
-    return Section("apply", "Apply to these", rows, "Not applied yet. Jobs you have not seen in an earlier email come first, then best fit.",
+    return Section("apply", "Apply to these", rows, "Not applied yet. Jobs you have not seen in an earlier email come first, then newest posted, then best fit.",
                    [jid for _, _, _, jid, _ in top], len(cands), len(cands) - len(top))
 
 
