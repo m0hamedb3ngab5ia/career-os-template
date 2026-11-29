@@ -139,7 +139,11 @@ def top_picks(ix: Any, now: datetime, *, closed: list[str], n: int = TOP_PICKS, 
         d = posted(r)
         return age_bucket(datetime.combine(d, time()) if d else None, datetime.combine(today, time()), bucket_days)
 
-    out = sorted([*kept, *rec], key=lambda r: (bucket(r), -(r["fit"] or 0)))[:n]   # newest post day, then fit
+    def key(r: JobListItem) -> tuple[float, int]:
+        return bucket(r), -(r["fit"] or 0)   # newest post day, then fit
+
+    # Started picks always stay (their card shows progress / Retry); the rest fill up newest first.
+    out = sorted([*kept, *sorted(rec, key=key)][:n], key=key)
     for r in out:
         r["urgent"] = is_urgent(posted(r), today, urgent_days)
     return out

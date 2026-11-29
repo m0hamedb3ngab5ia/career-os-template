@@ -129,3 +129,36 @@ def test_scout_targets_schedule_kind_scouts_only_watched_boards(settings):
                                     {"company": "Globex", "ats": "greenhouse", "slug": "g", "watch": True},
                                     {"company": "Hooli", "ats": "greenhouse", "slug": "h"}]
     assert sorted(watched_companies(settings)) == ["Globex", "Initech"]
+
+
+# --- Today top picks -------------------------------------------------------------------------------------------------
+
+def _pick(jid, fit, posted):
+    return {"job_id": jid, "fit": fit, "posted_at": posted}
+
+
+def test_top_picks_newest_first_urgent_and_started_pick_never_dropped(monkeypatch):
+    from careeros.ui.services import jobs, today
+
+    rec = [_pick(f"r{i}", 90 - i, "2026-11-27") for i in range(6)] + [_pick("old", 99, "2026-11-01")]
+    kept = [_pick("started", 50, "2026-10-01")]
+    monkeypatch.setattr(jobs, "list_jobs", lambda ix, tab, **kw: {"items": [dict(r) for r in
+                                                                            (kept if tab == "saved" else rec)]})
+    out = today.top_picks(None, NOW, closed=[], keep=["started"])
+    ids = [r["job_id"] for r in out]
+    assert len(ids) == today.TOP_PICKS and "started" in ids and "old" not in ids
+    assert ids[:4] == ["r0", "r1", "r2", "r3"] and out[0]["urgent"] is True
+    assert next(r for r in out if r["job_id"] == "started")["urgent"] is False
+
+
+def test_day_one_alert_error_never_fails_the_scout(settings, monkeypatch):
+    from types import SimpleNamespace
+
+    from careeros.runs import tick
+
+    monkeypatch.setattr("careeros.scout.run_scout", lambda *a, **k: SimpleNamespace(
+        totals={"fetched": 1, "new": 1, "stored": 1}, boards=[SimpleNamespace(stored_ids=["x"])]))
+    monkeypatch.setattr("careeros.scout.sync_to_tracker", lambda *a, **k: None)
+    monkeypatch.setattr("careeros.watch.alert_day_one", lambda *a, **k: 1 / 0)
+    status, detail = tick._run_one(tick.default_actions(settings)["scout"], "schedule")
+    assert status == "ok" and "day_one_error" in detail

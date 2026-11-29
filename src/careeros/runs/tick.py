@@ -95,7 +95,10 @@ def default_actions(settings: Settings, echo: Callable[[str], None] = lambda s: 
             store = Store(settings)
             summary = run_scout(settings, store, only=only)
         sync_to_tracker(settings, store, summary)  # outside the lock: a locked tracker file never holds batches off
-        day_one = alert_day_one(settings, [j for b in summary.boards for j in b.stored_ids])
+        try:  # an alert failure never fails a scout that already stored its jobs
+            day_one = alert_day_one(settings, [j for b in summary.boards for j in b.stored_ids])
+        except Exception as e:  # noqa: BLE001
+            return "ok", scout_detail(summary) + f" day_one_error={type(e).__name__}: {e}"[:200]
         return "ok", scout_detail(summary) + (f" day_one={len(day_one)}" if day_one else "")
 
     def scout_targets(trigger: str) -> tuple[str, str]:
