@@ -50,7 +50,8 @@ PROMPTS = {"prefix": "career-os digest:",
            "draft_followup": "draft follow-ups for {title} at {company} (job {job}).",
            "draft_outreach": "find contacts and draft outreach for {title} at {company} (job {job}).",
            "apply": "prepare {title} at {company} (job {job}) and stage it for my review.",
-           "review": "show me what is ready to review.",
+           "reach_first": "show my applied jobs with no outreach yet and draft notes for the best ones.",
+           "review": "walk me through each application ready for review; I approve, skip or submit each one.",
            "qa_fail": "fix the QA failures.",
            "question": "answer my form questions.",
            "captcha": "resume the application after the CAPTCHA.",
@@ -58,19 +59,23 @@ PROMPTS = {"prefix": "career-os digest:",
            "profile_gap": "fill my profile gaps.",
            "referral": "draft the referral asks.",
            "send_email": "show the emails to send.",
+           "deadline": "help me finish this before it is due: {what}",
            "other": "walk me through these tasks."}
-_DONE = " Then mark action items {items} done."
+_DONE = " Mark each of action items {items} done only once it is resolved."
 
 
 def _prompt(c: dict[str, Any], key: str, items: list[str] = (), **kw: Any) -> str:
     """One pasteable line. A user template with an unknown {field} falls back to the default for that key."""
     kw = {"items": ", ".join(items), "title": "", "company": "", "job": "", "followup": "", **kw}
+    kw.setdefault("what", "")
     ps = c.get("prompts") or PROMPTS
+    tpl = ps.get(key, ps.get("other", PROMPTS["other"]))
     try:
-        body = ps.get(key, ps.get("other", PROMPTS["other"])).format(**kw)
-    except (KeyError, IndexError, ValueError):
-        body = PROMPTS.get(key, PROMPTS["other"]).format(**kw)
-    if items and "{items}" not in ps.get(key, ""):
+        body = tpl.format(**kw)
+    except (KeyError, IndexError, ValueError, AttributeError):
+        tpl = PROMPTS.get(key, PROMPTS["other"])
+        body = tpl.format(**kw)
+    if items and "{items}" not in tpl:
         body += _DONE.format(**kw)
     return f"{ps.get('prefix', PROMPTS['prefix'])} {body}".strip()
 
@@ -275,13 +280,16 @@ def _deadline_section(s: Settings, c: dict[str, Any], jobs: dict[str, dict[str, 
         p = store.load_posting(jid) if str(j.get("Status")) in _PRE_APPLY else None
         d = _day(p.closes_at) if p else None
         if p and d and 0 <= (d - today).days <= c["deadline_days"]:
-            found.append((d, _job_row(p, f"closes {_in_days((d - today).days)}", s=s)))
+            row = _job_row(p, f"closes {_in_days((d - today).days)}", s=s)
+            row.prompt = _prompt(c, "apply", title=p.title, company=p.company, job=jid)
+            found.append((d, row))
     for it in items:
         d = _day(it.get("Due"))
         if d and it.get("Type") != FOLLOW and (d - today).days <= c["deadline_days"]:
             why = str(it.get("Due reason") or "")
             found.append((d, Row(_short(it.get("What to do") or ""), chips=[f"{why + ': ' if why else ''}{_in_days((d - today).days)}"],
-                                 icon="!")))
+                                 icon="!", prompt=_prompt(c, "deadline", [str(it["ID"])] if it.get("ID") else [],
+                                                          what=_short(it.get("What to do") or "")))))
     return _cap(Section("deadlines", "Deadlines", [r for _, r in sorted(found, key=lambda x: x[0])]), c["section_max"])
 
 
@@ -432,7 +440,9 @@ def build_sections(s: Settings, today: date | None = None) -> list[Section]:
         n = max(0, (today - since).days) if since else 0
         note = ("Applied today" if n == 0 else f"Applied {_days(n)} ago") + " \u00b7 no contact yet" if since else "no contact yet"
         row = _job_row(p, note=note) if p else Row(_short(it.get("What to do") or ""), note=note, icon="@")
-        if p:
+        if not p:
+            row.prompt = _prompt(c, "other", [str(it["ID"])] if it.get("ID") else [])
+        else:
             row.prompt = _prompt(c, "draft_outreach", [str(it["ID"])] if it.get("ID") else [], title=p.title,
                                  company=p.company, job=p.job_id)
         reach.append((n, row))
@@ -440,7 +450,9 @@ def build_sections(s: Settings, today: date | None = None) -> list[Section]:
     url = today_url(s)
     need_rows = _needs_rows(items, jobs, store, url, today, c)
     need_total = sum(1 for i in items if i.get("Type") != FOLLOW and _kind(i) != REACH_FIRST)
-    reach_first = [Row(_short(i.get("What to do") or ""), icon="!") for i in items if _kind(i) == REACH_FIRST]
+    reach_first = [Row(_short(i.get("What to do") or ""), icon="!",
+                       prompt=_prompt(c, "reach_first", [str(i["ID"])] if i.get("ID") else []))
+                   for i in items if _kind(i) == REACH_FIRST]
     needs = _cap(Section("needs", "Needs you", need_rows,
                          f"Tasks waiting on you. On your laptop, open Today at {url} (start it with `careeros ui`); "
                          "or do them by chat with Claude. Each line says how.", count=need_total), min(cap, 6))
@@ -605,6 +617,7 @@ def _extra_sections(s: Settings, today: date, store: Store) -> list[Section]:
         sc = store.load_score(jid)
         if p:
             rows.append(_job_row(p, f"fit {sc.fit}" if sc else "", s=s))
+            rows[-1].prompt = _prompt(config(s), "apply", title=p.title, company=p.company, job=jid)
     out = [_cap(Section("watch", "New at your target companies", rows), config(s)["section_max"])]
     up = _heads_up(s, today)
     if up:

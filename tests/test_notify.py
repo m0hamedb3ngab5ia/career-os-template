@@ -604,7 +604,7 @@ def test_rows_carry_a_paste_prompt_with_job_and_item_ids(env):
     assert f"(job {b.job_id})" in out.prompt and "on my yes" in out.prompt
     assert app.prompt.startswith("career-os digest: ") and f"job {a.job_id}" in app.prompt
     ids = [i["ID"] for i in tr.list_action_items(open_only=True) if i["JobID"] == a.job_id]
-    assert all(i in app.prompt for i in ids) and "mark action items" in app.prompt
+    assert all(i in app.prompt for i in ids) and "done only once it is resolved" in app.prompt
     (q,) = secs["needs"].rows
     qids = [i["ID"] for i in tr.list_action_items(open_only=True) if i["Type"] == "question"]
     assert "answer my form questions" in q.prompt and all(i in q.prompt for i in qids)
@@ -620,7 +620,7 @@ def test_paste_prompts_are_configurable_and_bad_templates_fall_back(env):
     (q,) = [x for x in notify.build_sections(s, TODAY) if x.key == "needs"][0].rows
     iid = tr.list_action_items(open_only=True)[0]["ID"]
     assert q.prompt == f"cos: do {iid} now"
-    assert notify._prompt(notify.config(s), "review", items=[iid]).startswith("cos: show me what is ready to review")
+    assert notify._prompt(notify.config(s), "review", items=[iid]).startswith("cos: walk me through each application")
 
 
 def test_apply_rows_have_an_apply_prompt(env):
@@ -628,3 +628,24 @@ def test_apply_rows_have_an_apply_prompt(env):
     p = _scored_job(s, tr, 1, 90)
     (row,) = [x for x in notify.build_sections(s, TODAY) if x.key == "apply"][0].rows
     assert row.prompt == f"career-os digest: prepare Role 1 at Co1 (job {p.job_id}) and stage it for my review."
+
+
+def test_bad_template_with_items_falls_back_and_keeps_the_close_step(env):
+    s, tr = env
+    s.pipeline["notify"]["prompts"] = {"question": "{items} {nope}"}
+    pr = notify._prompt(notify.config(s), "question", items=["a1"])
+    assert pr == "career-os digest: answer my form questions. Mark each of action items a1 done only once it is resolved."
+
+
+def test_deadline_reach_first_and_watch_rows_get_prompts(env):
+    s, tr = env
+    p = _scored_job(s, tr, 1, 90, closes="2026-11-19")
+    tr.add_action_item("Send transcript", type="other", priority="M", due="2026-11-18", due_reason="portal closes")
+    tr.add_action_item("Reach out first", type="follow_up", priority="M", detail="reach_first")
+    secs = {x.key: x for x in notify.build_sections(s, TODAY)}
+    assert secs["deadlines"].rows and all(r.prompt.startswith("career-os digest: ") for r in secs["deadlines"].rows)
+    assert any("Send transcript" in r.prompt for r in secs["deadlines"].rows)
+    assert secs["reach_first"].rows and all(r.prompt for r in secs["reach_first"].rows)
+    notify._save(s, watch_pending=[p.job_id])
+    (w,) = [x for x in notify.build_sections(s, TODAY) if x.key == "watch"][0].rows
+    assert w.prompt.startswith("career-os digest: prepare Role 1")
