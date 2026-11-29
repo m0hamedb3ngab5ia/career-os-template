@@ -621,8 +621,15 @@ def cmd_apply_approve_draft(args: argparse.Namespace) -> int:
         for f in drafts:
             f.update(reviewed=True, needs_review=False, approved_by="candidate", approved_at=now)
         store._write(args.job_id, "fill_plan.json", plan)
+        left = any(f.get("source") == "ai_draft" and not f.get("reviewed") for f in plan["fields"])
     for f in drafts:
         print(f"approved: {f['label']}")
+    if not left:  # REQ-105: the plan's one review Action Item is done once no draft waits
+        tr = Tracker(settings=s)
+        for it in tr.list_action_items(open_only=True):
+            if str(it.get("JobID") or "") == args.job_id and str(it.get("Type") or "") == "review" \
+                    and str(it.get("What to do") or "").startswith("fill plan: review"):
+                tr.mark_action_done(it["ID"], "drafts approved by the candidate")
     return 0
 
 

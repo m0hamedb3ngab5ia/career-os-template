@@ -57,3 +57,26 @@ def test_no_match_or_ambiguous_changes_nothing(root: Path):
 def test_all_flag_approves_every_draft(root: Path):
     assert _run(root, "acme-1", "--all").returncode == 0
     assert [f.get("reviewed") for f in _plan(root)["fields"]] == [True, True, None]
+
+
+def _cli(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([PY, "-m", "careeros.cli", "--root", str(root), *args],
+                          capture_output=True, text=True, env=subprocess_env(root, root / "home"), timeout=60)
+
+
+def test_last_approval_closes_the_review_action_item(root: Path):
+    assert _cli(root, "action", "add", "fill plan: review 2 drafts: acme-1", "--type", "review",
+                "--job", "acme-1").returncode == 0
+    assert _run(root, "acme-1", "built recently").returncode == 0
+    assert "fill plan: review" in _cli(root, "action", "list").stdout  # one draft still unreviewed: stays open
+    assert _run(root, "acme-1", "Why Acme").returncode == 0
+    assert "fill plan: review" not in _cli(root, "action", "list").stdout
+
+
+def test_rebuild_keeps_the_approval_record():
+    from careeros.apply.gh_schema import carry_over
+    old = {"fields": [{**PLAN["fields"][0], "reviewed": True, "needs_review": False, "approved_by": "candidate",
+                       "approved_at": "2026-11-28T22:00:00-05:00"}]}
+    new = {"fields": [dict(PLAN["fields"][0])]}
+    f = carry_over(old, new)["fields"][0]
+    assert f["reviewed"] is True and f["approved_by"] == "candidate" and f["approved_at"].startswith("2026-11-28")

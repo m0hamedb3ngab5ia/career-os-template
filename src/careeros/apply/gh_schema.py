@@ -224,7 +224,8 @@ def carry_over(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, Any
             continue
         if o.get("source") == "ai_draft" and not o.get("skipped"):
             if f.get("source") == "ai_draft" and f.get("value") == o.get("value"):
-                f.update(reviewed=True, needs_review=False)
+                f.update(reviewed=True, needs_review=False,
+                         **{k: o[k] for k in ("approved_by", "approved_at") if k in o})
         else:
             f.update({k: o[k] for k in ("value", "source", "needs_review", "skipped") if k in o})
     return new
