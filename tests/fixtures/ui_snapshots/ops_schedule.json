@@ -25,6 +25,17 @@
       "preset": null
     },
     {
+      "at": [],
+      "claude": false,
+      "enabled": true,
+      "every_minutes": 60.0,
+      "kind": "scout_targets",
+      "last_run": null,
+      "last_status": null,
+      "next": "<next>",
+      "preset": null
+    },
+    {
       "at": [
         "08:00",
         "18:00"

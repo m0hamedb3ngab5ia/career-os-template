@@ -182,7 +182,7 @@ def test_scheduled_scout_and_prune_never_wait_but_catch_up_does(settings, monkey
     from careeros.runs import tick
 
     monkeypatch.setattr("careeros.scout.run_scout",
-                        lambda *a, **k: SimpleNamespace(totals={"fetched": 0, "new": 0, "stored": 0}))
+                        lambda *a, **k: SimpleNamespace(totals={"fetched": 0, "new": 0, "stored": 0}, boards=[]))
     monkeypatch.setattr("careeros.scout.sync_to_tracker", lambda *a, **k: None)
     monkeypatch.setattr(retention, "plan", lambda s: [])
     waits = _spy_wait(monkeypatch)
@@ -199,7 +199,7 @@ def test_tick_scout_syncs_the_tracker_outside_the_pipeline_lock(settings, monkey
 
     seen = []
     monkeypatch.setattr("careeros.scout.run_scout",
-                        lambda *a, **k: SimpleNamespace(totals={"fetched": 1, "new": 1, "stored": 1}))
+                        lambda *a, **k: SimpleNamespace(totals={"fetched": 1, "new": 1, "stored": 1}, boards=[]))
     monkeypatch.setattr("careeros.scout.sync_to_tracker",
                         lambda *a, **k: seen.append(locks.read(RunStore(settings).runner_lock_path)))
     status, _ = tick._run_one(tick.default_actions(settings)["scout"], "schedule")
@@ -282,7 +282,7 @@ def _fake_scout(monkeypatch, settings, seen, sync=None):
 
     rs = RunStore(settings)
     monkeypatch.setattr("careeros.scout.run_scout", lambda *a, **k: seen.append(("scout", locks.read(
-        rs.runner_lock_path))) or SimpleNamespace(totals={"fetched": 2, "new": 1, "stored": 1}))
+        rs.runner_lock_path))) or SimpleNamespace(totals={"fetched": 2, "new": 1, "stored": 1}, boards=[]))
     monkeypatch.setattr("careeros.scout.sync_to_tracker", sync or (lambda *a, **k: seen.append(("sync", locks.read(
         rs.runner_lock_path)))))
 

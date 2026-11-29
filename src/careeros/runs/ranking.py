@@ -8,12 +8,16 @@ score = freshness_weight * freshness            (1.0 under fresh_hours, then lin
       + referral_weight * (lift - 1)   prepare only: a 1st-degree connection works there; lift = expected
                            offer odds if you ask for a referral vs applying cold (yield_model.referral_lift)
 
+Order (user 2026-11-28, freshness first): post-age bucket first (`age_bucket_days`, 1 = whole days of age, i.e.
+rolling 24 h buckets from `now`, newest first;
+undated postings last), then the score above. `age_bucket_days: 0` = the score alone.
 Ties break by job id, so the same inputs always give the same order. Every item carries `why`, a short
 human reason ("posted 20h ago (+60); dream company (+25)") that `careeros run status` and the UI show.
 Within one company, prepare runs then keep the company gate's fit-first order (`fit_first_within_company`).
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
@@ -31,6 +35,21 @@ class Candidate:
     fit: int | None = None
     retry: bool = False
     referral_lift: float | None = None
+
+
+def age_bucket(posted: datetime | None, now: datetime, bucket_days: float) -> float:
+    """0 = posted within the newest `bucket_days`, 1 = the next, ...; undated = inf (after every dated one).
+    `bucket_days` 0 = off (every job in one bucket)."""
+    if not bucket_days:
+        return 0
+    if posted is None:
+        return math.inf
+    return math.floor(max(0.0, (now - posted).total_seconds()) / 86400 / bucket_days)
+
+
+def is_urgent(posted: date | None, today: date, urgent_days: float) -> bool:
+    """Posted fewer than `urgent_days` days ago (Today / digest "urgent" flag). Unknown date = not urgent."""
+    return posted is not None and (today - posted).days < urgent_days
 
 
 def _age(hours: float) -> str:
@@ -88,7 +107,8 @@ def rank(cands: list[Candidate], weights: dict[str, float], now: datetime, stage
         s, why = score_candidate(c, weights, now, stage)
         out.append({"job_id": c.job_id, "company": c.company, "title": c.title, "status": c.status, "fit": c.fit,
                     "score": s, "why": "; ".join(why)})
-    out.sort(key=lambda r: (-r["score"], r["job_id"]))
+    bucket = {c.job_id: age_bucket(c.posted_at, now, weights.get("age_bucket_days", 0)) for c in cands}
+    out.sort(key=lambda r: (bucket[r["job_id"]], -r["score"], r["job_id"]))
     for i, r in enumerate(out, 1):
         r["rank"] = i
     return out

@@ -69,6 +69,7 @@ class Reasons(TypedDict):
 class JobListItem(JobRow):
     next_action: str | None      # the highest-priority open Action Item's "what"
     reasons: NotRequired[Reasons | None]   # GET /api/jobs only; None = "Match pending"
+    urgent: NotRequired[bool]   # Today top picks only: posted fewer than runs.ranking.urgent_post_days days ago
 
 
 class JobsPage(TypedDict):

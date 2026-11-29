@@ -173,7 +173,7 @@ def test_queue_rejects_unknown_kinds(rc):
 def test_schedule_describes_each_job_and_the_agent(rc):
     sch = view.schedule_view(rc)
     jobs = {j["kind"]: j for j in sch["jobs"]}
-    assert list(jobs) == ["scout", "inbox_sync", "score", "prepare", "prune"]
+    assert list(jobs) == ["scout", "scout_targets", "inbox_sync", "score", "prepare", "prune"]
     assert jobs["scout"]["every_minutes"] == 180 and jobs["scout"]["at"] == []
     assert jobs["score"]["at"] == ["01:00"] and jobs["score"]["next"]
     assert jobs["inbox_sync"]["enabled"] is False and jobs["inbox_sync"]["next"] is None

@@ -250,7 +250,7 @@ with a stop reason: `completed`, `budget_reached`, `time_budget`, `daily_cap` an
 .venv/bin/careeros schedule uninstall   # remove it
 ```
 
-The tick runs what is due in `config/pipeline.yaml: schedule.jobs`: scout every 3 hours, score nightly at 01:00,
+The tick runs what is due in `config/pipeline.yaml: schedule.jobs`: scout every 3 hours, target-company boards every hour (day-one alerts), score nightly at 01:00,
 prepare nightly at 02:00, prune weekly (all Recommended). Each job takes `every_hours`, `every_days` or times of day
 (`at: ["01:00"]`). A nightly job waits for its time after you install the schedule; it does not run at once.
 `inbox_sync` (08:00 and 18:00) is in the file but `enabled: false` until the inbox-sync skill is finished; once you
