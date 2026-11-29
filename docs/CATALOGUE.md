@@ -83,6 +83,7 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 |---|---|---|---|
 | Fill plan | Builds the question plan for a Greenhouse or Ashby form. | `careeros apply plan <id>` | |
 | Fast fill | Stages the form in a browser via Playwright; never submits. | `careeros apply fill <id>` | |
+| Approve draft | Records the candidate's yes to an AI-drafted answer so the fill can use it. Run only on their explicit yes. | `careeros apply approve-draft <id> "<question>"` | |
 | Apply in Chrome | Stages or submits one prepared application in Chrome. | `/apply-job <id>`; `careeros run apply --job <id>` | |
 | Batches | Plans and runs many jobs to a chosen stop point. | `careeros batch create <ids> --stop-at prepare`, `careeros batch run <id>` | REQ-117, REQ-118 |
 | Budgeted runs | Score or prepare in budgeted batches; pause, cap, catch up. | `careeros run prepare --preset small`, `careeros run list`, `careeros run pause` | |

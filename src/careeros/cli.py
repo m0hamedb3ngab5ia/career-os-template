@@ -594,6 +594,38 @@ def cmd_apply_fill(args: argparse.Namespace) -> int:
     return 1 if summary["failed"] else 0
 
 
+def cmd_apply_approve_draft(args: argparse.Namespace) -> int:
+    """Record the candidate's approval (given in chat or in person) of AI drafts in fill_plan.json (DEC-010)."""
+    from careeros.runs.locks import _guard
+
+    s = _settings(args)
+    store = Store(s)
+    p = store.job_dir(args.job_id) / "fill_plan.json"
+    if (args.question is None) == (not args.all):
+        print("give one question (a label substring) or --all", file=sys.stderr)
+        return 1
+    with _guard(p):  # same lock as `apply plan`
+        try:
+            plan = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            print(f"job {args.job_id}: no fill_plan.json; run `careeros apply plan {args.job_id}` first", file=sys.stderr)
+            return 1
+        drafts = [f for f in plan["fields"] if f.get("source") == "ai_draft" and not f.get("reviewed")]
+        if not args.all:
+            drafts = [f for f in drafts if args.question.lower() in f["label"].lower()]
+            if len(drafts) != 1:  # never approve a guess
+                print(f"job {args.job_id}: {len(drafts)} unreviewed drafts match {args.question!r}"
+                      + (": " + "; ".join(f["label"] for f in drafts) if drafts else ""), file=sys.stderr)
+                return 1
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        for f in drafts:
+            f.update(reviewed=True, needs_review=False, approved_by="candidate", approved_at=now)
+        store._write(args.job_id, "fill_plan.json", plan)
+    for f in drafts:
+        print(f"approved: {f['label']}")
+    return 0
+
+
 def cmd_apply_plan(args: argparse.Namespace) -> int:
     """Greenhouse question schema -> data/jobs/<id>/fill_plan.json (answers from profile + standard_answers)."""
     import yaml
@@ -2907,6 +2939,12 @@ def build_parser() -> argparse.ArgumentParser:
     apf.add_argument("--lock-token", help="re-enter a job lock you hold (default: $CAREEROS_LOCK_TOKEN)")
     apf.add_argument("--force", action="store_true", help="ignore a held job lock")
     apf.set_defaults(fn=cmd_apply_fill)
+    apa = apls.add_parser("approve-draft", help="record the candidate's approval of an AI draft in fill_plan.json "
+                                                "(only on their explicit yes)")
+    apa.add_argument("job_id")
+    apa.add_argument("question", nargs="?", help="label substring matching exactly one unreviewed draft")
+    apa.add_argument("--all", action="store_true", help="approve every unreviewed draft")
+    apa.set_defaults(fn=cmd_apply_approve_draft)
     sf = sub.add_parser("safety", help="scam + company + ghost-job gate (exit 3 = block, 4 = skip)")
     sfs = sf.add_subparsers(dest="safety_cmd", required=True)
     sck = sfs.add_parser("check", help="posting checks -> safety.json verdict pass|review|skip|block")
