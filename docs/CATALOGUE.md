@@ -122,6 +122,7 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 | Feature | What it does | How to use | REQ |
 |---|---|---|---|
 | Email digest | Brief HTML email to yourself every N days (daily, weekly or `every_days`): follow-ups, deadlines, new jobs to apply to, items that need you. Each line has a prompt to paste into Claude that does it and closes the items (wording in `notify.prompts`). | `careeros notify setup`, `careeros notify test`, `careeros notify digest` | REQ-155 |
+| Developer digest | Where applications get stuck: every `apply fill` attempt is logged (form labels, field types, error classes, refusal kinds, durations; never a value) to `data/telemetry/fills.jsonl`; pipeline stops come from job status history and failed run attempts. Recurring fill problems become `bottleneck` Action Items every `telemetry.sample_size` fills (never auto-fixed); a separate email (`telemetry.digest`) ranks them with a suggested fix each. | `careeros telemetry digest [--send]`, `careeros telemetry analyze` | none yet |
 | Urgent emails | One email for a fresh, high-fit job at a watched company. | `notify.urgent` in `config/pipeline.yaml` | REQ-159 |
 | Hiring seasons | Raises the weekly volume target in busy windows. | `volume.season_multiplier` in `config/targets.yaml` | REQ-160 |
 | Today in chat | The dashboard in at most 25 lines, read-only. | `/today` | |

@@ -283,6 +283,14 @@ Hurdles → apply-job ends a session with `careeros learn lesson "<one factual l
 and treats the lessons as instructions ("Known hurdles"). The app reads and adds lessons through
 `GET/POST /api/learning/lessons`; `careeros doctor` checks the file's shape when it exists.
 
+## Apply telemetry (`src/careeros/telemetry.py`)
+
+Where jobs get stuck, for the developer, not the candidate. `apply fill` appends one labels-only record per attempt
+to `data/telemetry/fills.jsonl` (no hook elsewhere: pipeline stops are read from `status.json` history, failed run
+attempts and open Action Items). Every `telemetry.sample_size` fills, problems hitting >= `min_jobs` jobs become
+`bottleneck` Action Items (fingerprint in Detail, never auto-fixed, not in the candidate digest); `careeros
+telemetry digest` / tick (`telemetry.digest`) ranks them with a suggested fix over the notify SMTP path.
+
 ## Login credentials (`src/careeros/credentials.py`)
 
 ATS/job-site logins for `/apply-job` live outside the repo and outside `profile/`: `paths.credentials` in

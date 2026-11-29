@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
@@ -581,17 +582,35 @@ def cmd_apply_fill(args: argparse.Namespace) -> int:
         return 1
     if (locked := _job_lock_guard(s, args.job_id, args)) is not None:
         return locked
+    t0 = time.monotonic()
+
+    def done(code: int, summary: dict | None = None, problems: list[str] = ()) -> int:
+        from careeros import telemetry
+
+        try:  # telemetry never changes the fill's outcome
+            telemetry.append(s, telemetry.fill_record(args.job_id, plan, summary=summary, refusals=problems,
+                                                      exit_code=code, total_s=time.monotonic() - t0))
+            for line in telemetry.maybe_analyze(s, datetime.now().date()) or []:
+                print(f"telemetry: {line}", file=sys.stderr)
+        except Exception as e:  # noqa: BLE001
+            print(f"telemetry skipped: {type(e).__name__}: {e}"[:200], file=sys.stderr)
+        return code
+
     if problems := gh_fill.plan_problems(plan):
         print(f"job {args.job_id}: refusing to fill: " + "; ".join(problems), file=sys.stderr)
-        return SAFETY_HARD_EXIT if plan.get("blocked") else 2
+        return done(SAFETY_HARD_EXIT if plan.get("blocked") else 2, problems=problems)
     profile_dir = s.paths.get("browser_profile") or Path.home() / ".careeros" / "chrome-apply"
     try:
         summary = gh_fill.run(plan, store.job_dir(args.job_id), cdp=args.cdp or s.paths.get("apply_cdp"), profile_dir=profile_dir, url=args.url)
     except gh_fill.MissingPlaywright as e:
         print(e, file=sys.stderr)
-        return 2
+        return done(2, problems=["missing playwright: "])
+    except Exception as e:  # browser/CDP crash: record the class (never the message: it can quote a value), re-raise
+        done(1, problems=[f"fill crashed: {type(e).__name__}"])
+        raise
+    summary["consent_left"] = [f["label"] for f in gh_fill.consent_fields(plan)]
     print(json.dumps(summary, indent=2))
-    return 1 if summary["failed"] else 0
+    return done(1 if summary["failed"] else 0, summary)
 
 
 def cmd_apply_plan(args: argparse.Namespace) -> int:
@@ -1882,6 +1901,32 @@ def cmd_notify(args: argparse.Namespace) -> int:
         return 1
 
 
+def cmd_telemetry(args: argparse.Namespace) -> int:
+    """Developer digest: where jobs get stuck (fill telemetry + pipeline stops). Separate from `notify digest`."""
+    from careeros import notify, telemetry
+
+    s = _settings(args)
+    today = datetime.now().date()
+    if args.telemetry_cmd == "analyze":
+        raised = telemetry.maybe_analyze(s, today, force=True)
+        print("\n".join(raised) if raised else "no recurring fill bottleneck to raise")
+        return 0
+    subject, body = telemetry.digest(s, today)
+    print(subject + "\n\n" + body)
+    if args.send:
+        c = notify.config(s)
+        if not c["email"]:
+            print("telemetry: set notify.email in config/pipeline.yaml first", file=sys.stderr)
+            return 1
+        try:
+            notify.smtp_send(c, subject, body, notify.keychain_password(c["email"]))
+        except (notify.NotifyError, OSError) as e:
+            print(f"telemetry: {e}", file=sys.stderr)
+            return 1
+        print(f"sent to {c['email']}")
+    return 0
+
+
 def cmd_stats(args: argparse.Namespace) -> int:
     s = _settings(args)
     store = Store(s)
@@ -2966,6 +3011,13 @@ def build_parser() -> argparse.ArgumentParser:
     ndg.add_argument("--dry-run", action="store_true")
     ndg.add_argument("--html", metavar="FILE", help="also write the HTML email to FILE (open it in a browser)")
     nt.set_defaults(fn=cmd_notify)
+
+    tl = sub.add_parser("telemetry", help="developer digest: where applications get stuck (fills + pipeline stops)")
+    tls = tl.add_subparsers(dest="telemetry_cmd", required=True)
+    tdg = tls.add_parser("digest", help="print the developer digest; --send emails it now (tick sends on telemetry.digest)")
+    tdg.add_argument("--send", action="store_true")
+    tls.add_parser("analyze", help="raise `bottleneck` Action Items for recurring fill problems now (else every sample_size fills)")
+    tl.set_defaults(fn=cmd_telemetry)
 
     out = sub.add_parser("outreach", help="LinkedIn relationship gate: connected / mutuals -> tailor by hand")
     outs = out.add_subparsers(dest="outreach_cmd", required=True)

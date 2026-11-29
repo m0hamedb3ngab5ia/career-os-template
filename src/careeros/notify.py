@@ -427,7 +427,7 @@ def build_sections(s: Settings, today: date | None = None) -> list[Section]:
     cap = c["section_max"]
     tr, store = Tracker(settings=s), Store(s)
     jobs = {str(j["JobID"]): j for j in tr.list_jobs()}
-    items = tr.list_action_items(open_only=True)
+    items = [i for i in tr.list_action_items(open_only=True) if i.get("Type") != "bottleneck"]  # developer digest's
 
 
     follow_rows, followed = _follow_rows(items, jobs, store, today, s, c)

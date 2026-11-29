@@ -586,7 +586,7 @@ def test_needs_you_urgent_types_first_and_every_type_has_its_own_action(env):
     (sec,) = [x for x in notify.build_sections(s, TODAY) if x.key == "needs"]
     assert sec.rows[0].title == "Solve captcha"                       # overdue + high beats type order
     generic = notify._ACT["other"]
-    assert all(notify._ACT.get(t, generic) != generic for t in ACTION_TYPES if t not in ("other", "follow_up"))
+    assert all(notify._ACT.get(t, generic) != generic for t in ACTION_TYPES if t not in ("other", "follow_up", "bottleneck"))  # bottleneck: dev digest only
 
 
 # ---- paste-prompts: every actionable row carries one prompt to paste into Claude; ids let it close the items ------
