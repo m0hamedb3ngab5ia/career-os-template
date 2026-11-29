@@ -51,6 +51,13 @@ For `sensitive`, `salary_freeform`, and `unknown`: `answer: null`, `needs_review
 
 ## 3. Draft an essay answer
 
+**Structure and voice first.** Read `.claude/skills/_shared/writing_algorithm.md` and follow it: fill the variables
+table for this question (write them in your scratch notes), then the "Application answer" algorithm: a one-sentence
+thesis that answers the literal question, evidence, then the so-what. Then read `profile/voice/answers_standard.md`
+in full; missing, still `proposed` with nothing approved, or older than a newer answer edit pair → run the
+`writing-standard` skill for `answers` first. The standard owns tone and wording and wins over the voice lines
+below. After drafting, run the algorithm's step 4 (reader check, `voice-measure --check <measure_as>`).
+
 Read `profile/master.yaml` (bullets, narratives), `profile/voice/style_guide.md` (+ samples),
 `JOB/posting.json`, `JOB/score.json`, and `JOB/cover_letter.md` if present (reuse its facts and ids
 so the application is consistent; do not paste the letter).

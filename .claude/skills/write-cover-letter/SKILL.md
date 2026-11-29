@@ -32,6 +32,12 @@ letter and resume tell the same story.
 
 1. `JOB/posting.json`, `JOB/score.json` (category, tier, required_skills, matched_skills, skill_evidence).
 2. `profile/master.yaml` (bullets, narratives, summary_variants, identity).
+   **Structure and voice first:** `.claude/skills/_shared/writing_algorithm.md` (fill its variables table, then the
+   "Cover letter" algorithm: introduction with a thesis naming the 1-2 qualifications, one body paragraph per
+   qualification, a close that returns to the thesis). Then `profile/voice/cover_letter_standard.md` in full;
+   missing, still `proposed` with nothing approved, or older than a newer letter edit pair → run the
+   `writing-standard` skill for `cover_letter` first. The standard wins over the style guide below. Before
+   writing the file, run the algorithm's step 4 (reader check, `voice-measure --check <measure_as>`).
 3. `profile/voice/style_guide.md`: its `## Letter settings` (Greeting, Sign-off, Length, Close variants),
    Rules, Cover-letter skeleton, and `## Learned` if filled; and every file in `profile/voice/samples/`.
    If `samples/` is empty, the letter is `voice_verified: false`.

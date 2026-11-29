@@ -140,6 +140,7 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 | Stats | Counts of jobs by status. | `careeros stats` | |
 | Learn lessons | Records answers and form hurdles per site for next time. | `careeros learn lesson "<text>" --ats greenhouse` | |
 | Voice learning | Measures your style from samples into the style guide. | `/learn-voice` | |
+| Writing standards | One standard per kind of writing (answers, cover letters, LinkedIn, follow-ups), built from your corrections and edits; drafts follow a shared thesis-first algorithm. Runs by itself before drafting. | `/writing-standard [build\|update <genre>]` | |
 
 ## 11. Settings and config
 
