@@ -353,3 +353,19 @@ def test_gate_linkedin_banned_phrases_only_hit_linkedin_text():
     assert h.draft_problems(email, [], linkedin_banned=[hope]) == []
     msg = {**GOOD, "linkedin_message": f"Hi Sam, {hope} I build stock-record tools."}
     assert any("banned phrase (LinkedIn)" in p for p in h.draft_problems(msg, [], linkedin_banned=[hope]))
+
+
+def test_cli_outreach_qa_reads_linkedin_banned_phrases(settings, monkeypatch):
+    import argparse
+    import json
+
+    from careeros import cli
+
+    p = _job(settings, 10, 90, 5)
+    path = Store(settings).job_dir(p.job_id) / "outreach.json"
+    path.write_text(json.dumps({"drafts": [{**GOOD, "linkedin_message": "Hi Sam, I hope this message finds you well."}]}))
+    monkeypatch.setattr(cli, "_settings", lambda a: settings)
+    settings.qa["outreach"] = {"linkedin_banned_phrases": ["I hope this message finds you well"]}
+    cli.cmd_outreach_qa(argparse.Namespace(job_id=p.job_id, contact=None, line=None))
+    d = json.loads(path.read_text())["drafts"][0]
+    assert d["qa_pass"] is False and any("banned phrase (LinkedIn)" in x for x in d["qa_problems"])

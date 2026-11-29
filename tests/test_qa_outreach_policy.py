@@ -347,6 +347,7 @@ def test_cold_contact_may_get_two_followups_when_second_is_on(root):
     ck.pipeline_cfg = {**(ck.pipeline_cfg or {}), "follow_ups": {"second_after_days": 14}}
     res = run(ck)
     assert res["outreach_cold_limit"]["ok"], res["outreach_cold_limit"]["detail"]
+    assert res["outreach_cold_limit"]["detail"].endswith("at most two follow-ups")
 
 
 def test_contact_who_replied_may_get_14d_followup(root):

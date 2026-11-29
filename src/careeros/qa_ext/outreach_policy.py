@@ -279,4 +279,4 @@ def check_outreach_policy(ck: Any) -> None:
     _report(ck, "outreach_required_lines", issues["outreach_required_lines"],
             f"{len(required)} required line(s) present" if required else "no email_required_lines set")
     _report(ck, "outreach_cold_limit", issues["outreach_cold_limit"],
-            "cold contacts: one outreach + at most one follow-up")
+            f"cold contacts: one outreach + at most {'two follow-ups' if max_fu == 2 else 'one follow-up'}")
