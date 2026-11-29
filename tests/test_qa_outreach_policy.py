@@ -14,7 +14,7 @@ from careeros.qa_ext.outreach_policy import check_outreach_policy
 pytestmark = pytest.mark.unit
 
 CHECKS = ("outreach_manual_contacts", "linkedin_draft_only", "linkedin_note_length", "email_autosend_verified",
-          "thank_you_manual", "outreach_word_counts", "outreach_cold_limit")
+          "thank_you_manual", "outreach_word_counts", "outreach_cold_limit", "outreach_required_lines")
 
 
 def words(n: int) -> str:
@@ -370,3 +370,42 @@ def test_banned_phrases_cover_outreach_emails_and_follow_ups(root):
     ck.check_banned()
     (res,) = [c for c in ck.checks if c["check"] == "banned_phrases"]
     assert res["ok"] is False and "outreach.json" in res["detail"] and "great fit" in res["detail"]
+
+
+# ---- 7. required lines (email_standard.md fixed lines) ----------------------------------------------
+
+def _required(root: Path, lines: list[str]) -> None:
+    p = root / "config" / "qa.yaml"
+    cfg = yaml.safe_load(p.read_text())
+    cfg["outreach"] = {"email_required_lines": lines}
+    p.write_text(yaml.safe_dump(cfg))
+
+
+def test_required_lines_off_by_default(root):
+    res = run(make(root, [draft("Jane Doe")], [contact("Jane Doe")]))
+    assert res["outreach_required_lines"]["ok"] is True
+
+
+def test_required_lines_missing_is_hard_fail(root):
+    _required(root, ["I hope this message finds you well.", "Thank you and all the best,"])
+    body = "Hi Jane,\n\nI hope this message finds you well.\n\nThanks,\nAlex"
+    res = run(make(root, [draft("Jane Doe", email={"subject": "x", "body": body})], [contact("Jane Doe")]))
+    r = res["outreach_required_lines"]
+    assert r["ok"] is False and r["level"] == "hard"
+    assert "Thank you and all the best," in r["detail"] and "finds you well" not in r["detail"]
+
+
+def test_required_lines_ignore_whitespace_and_case(root):
+    _required(root, ["I hope this message finds you well."])
+    body = "Hi Jane,\n\ni hope this message\nfinds you  well. Rest."
+    res = run(make(root, [draft("Jane Doe", email={"subject": "x", "body": body})], [contact("Jane Doe")]))
+    assert res["outreach_required_lines"]["ok"] is True
+
+
+@pytest.mark.parametrize("kw", [{"candidate_edited": True}, {"kind": "status_followup"},
+                                {"kind": "post_interview_thanks"}])
+def test_required_lines_skip_candidate_text_and_other_kinds(root, kw):
+    _required(root, ["Thank you and all the best,"])
+    d = draft("Jane Doe", email={"subject": "x", "body": "Hi Jane, short."}, **kw)
+    res = run(make(root, [d], [contact("Jane Doe")]))
+    assert res["outreach_required_lines"]["ok"] is True
