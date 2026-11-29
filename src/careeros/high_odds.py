@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from datetime import date, datetime, timezone
 from typing import Any, Callable
 from urllib.parse import quote
@@ -149,7 +150,22 @@ TRAIT_CLAIMS = ("go-getter", "charismatic", "witty", "hard-working", "hardworkin
                 "team player", "fast learner", "detail-oriented")
 
 
-def draft_problems(d: dict[str, Any], banned: list[str]) -> list[str]:
+_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+
+
+def flat_text(text: str) -> str:
+    """Case, whitespace, curly quotes and accent encoding don't count (Gmail and models vary them)."""
+    return " ".join(unicodedata.normalize("NFC", text).translate(_QUOTES).lower().split())
+
+
+def missing_lines(body: str, required: list[str]) -> list[str]:
+    """Required lines (qa.yaml outreach.email_required_lines) absent from body."""
+    flat = flat_text(body)
+    return [x for x in required if str(x).strip() and flat_text(str(x)) not in flat]
+
+
+def draft_problems(d: dict[str, Any], banned: list[str], max_words: int = MAX_WORDS,
+                   required: list[str] = ()) -> list[str]:
     """Deterministic gate for one outreach draft. [] = passes."""
     em = d.get("email") if isinstance(d.get("email"), dict) else {}
     body = final_body(d) if em.get("body") else str(d.get("linkedin_message") or "")  # as sent, your_line included
@@ -157,8 +173,10 @@ def draft_problems(d: dict[str, Any], banned: list[str]) -> list[str]:
     if not body.strip():
         out.append("no message text")
     n = _words(message_text(body))
-    if n > MAX_WORDS and not d.get("candidate_edited"):  # the limit guards Claude's drafts, not the candidate's own text
-        out.append(f"too long: {n} words, limit {MAX_WORDS}")
+    if n > max_words and not d.get("candidate_edited"):  # the limit guards Claude's drafts, not the candidate's own text
+        out.append(f"too long: {n} words, limit {max_words}")
+    if em.get("body") and not d.get("candidate_edited"):  # the email standard's fixed lines
+        out += [f"missing required line: {x}" for x in missing_lines(em["body"], list(required))]
     low = body.lower()
     out += [f"banned phrase: {b}" for b in banned if b and b.lower() in low]
     facts = [f for f in d.get("facts_used") or [] if isinstance(f, dict) and str(f.get("fact") or "").strip()]
@@ -185,14 +203,15 @@ def draft_ready(d: dict[str, Any]) -> bool:
     return d.get("qa_pass") is True
 
 
-def gate_outreach(data: dict[str, Any], banned: list[str]) -> list[str]:
+def gate_outreach(data: dict[str, Any], banned: list[str], max_words: int = MAX_WORDS,
+                  required: list[str] = ()) -> list[str]:
     """Stamps `qa_pass`, `qa_problems`, `ready` on every draft (and ensures an empty `your_line`). Returns problems."""
     allp = []
     for d in data.get("drafts") or []:
         if not isinstance(d, dict):
             continue
         d.setdefault("your_line", "")
-        probs = draft_problems(d, banned)
+        probs = draft_problems(d, banned, max_words, required)
         d.update(qa_pass=not probs, qa_problems=probs)
         d["ready"] = draft_ready(d)
         allp += [f"{d.get('contact') or '?'}: {x}" for x in probs]

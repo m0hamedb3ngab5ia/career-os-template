@@ -32,139 +32,46 @@ referral drafts only; skip reading it and skip `careeros outreach check` (it exi
   For them draft only `linkedin_message` (50-100 words): what the role is (title + posting URL), one proof, and the ask
   "would you be open to referring me, or pointing me to the right person?" plus the referral-form line (rule below).
   Connected, so always `manual_tailor: true`.
-- `templates/followup_email/README.md` + `post_apply_outreach.md` (the after-applying email), and the candidate's own
-  wording in `profile/voice/followups/*.md` if present: that wording is the base text; fill its `[VARIABLES]`.
+- `profile/voice/email_standard.md`: the only source for email
+  shape and tone (rule below). Status follow-ups and thank-yous: `templates/followup_email/*.md`, or the
+  candidate's own wording in `profile/voice/followups/*.md` when present.
 
 ## 2. Rules
 
-- Why would THIS person help? Answer it before writing, in `why_refer` (the gate fails without it), and put it in
-  the message in at most one sentence (research: `docs/research/stranger-referrals.md`):
-  - Shared background (school, employer, program, city, uncommon path; verified from `profile/master.yaml` and
-    the contact's profile, never guessed) → that is the reason; lead with it (`shared_network`, rule below).
-  - None → lower their risk instead: one checkable proof in plain words (an outcome, at most one number, no tool
-    names), and offer a 10-minute chat so they can judge fit before referring.
-  - Never mention a referral bonus (it makes the ask look transactional). Never state traits ("go-getter",
-    "charismatic", "passionate"); show one through a fact. The gate fails both.
-  - One ask paragraph. For an engineer, manager or founder: a chat if they have time, a referral without the chat if
-    they're busy, humble easy out ("If you have time, I'd love a quick chat. If you're busy but comfortable referring
-    me, that would mean a lot. Totally understand if not."). Never the referral before the chat, never the chat as the
-    only door. Recruiters and role inboxes: a chat or advice on strengthening the application.
-  - Describe a proof at its true status ("delivered a fix for", "designed to protect"); never imply production use
-    the bullet doesn't state.
-  - Write each message for one named person; no sentence repeated verbatim across a batch, least of all two
-    emails to one company. Prefer one strong contact per company over several near-identical emails.
-- Pick the shape from the reader before writing (user 2026-11-19: "identify what type of recruiter this is").
-  Inputs: `role` (contacts.json), `shared_network`, a verified public piece by them, the ATS, applied status.
-  | Reader | Line 3 (interest) | Fit paragraph | Ask |
-  |---|---|---|---|
-  | Recruiter / recruiting ops / team inbox | why they're the right person (they hire for it) | the posting's own keywords, matched one by one to what I did, plainly; they screen by keywords | chat or advice on the application |
-  | Engineer or manager at a big company | one concrete point from their verified piece, else their team's problem | technical specifics they'd recognise (named techniques, tools, scale) tied to their team's work; never employer-internal names or ticket detail | chat; referral if busy |
-  | Founder / exec, or the person who decides at a small company | the company's mission or traction, one real number | outcomes and ownership (built it, who uses it) over techniques | a chat about joining the team; never a referral (they decide; user 2026-11-19) |
-  | Shared network (alum, ex-colleague), any role | the overlap itself, warm ("a fellow <mascot> for some assistance :)") | qualifications at a high level; the bond carries the email | chat; referral if busy |
-  Proof = the experience that best matches the posting's main ask, primary job first: "reliable and fast production
-  systems" → the primary job's production system and its safeguards, not a side project (user 2026-11-19). A side
-  project leads only when the posting's ask is its domain (web performance → a side project built for speed).
-  Greenhouse → add the referral reason in every row. Not applied → "I'm about to apply".
-- Message order, every email (user 2026-11-19; Carnegie principles in `docs/research/stranger-referrals.md`):
-  1. "Hi <name>," then "I hope this message finds you well." (first sentence, once).
-  2. Shared background, if any ("I'm a fellow <school> alum, and I wanted to reach out to a fellow <mascot> for some
-     assistance :)"), never repeated later. Warm and a little informal beats formal.
-  3. Interest in THEM: one true, specific line about their work or what the company does. "I read your piece and
-     enjoyed it" reads as flattery (user 2026-11-19: "they're just glazing me"). Show you read it: name one concrete
-     point they made, from a fetched page recorded in `facts_used` with its URL ("you wrote that X, which matched
-     what I've seen with Y"). Can't verify one → drop the reading line and say instead why they're in a position to
-     help (their team owns the role, shared background).
-  4. "I recently applied to the <Company> <role> role." Then what I've worked on, high level, in plain words a
-     layman gets ("I've been working on <employer>'s <system>, <what it does>"), as plain fact, then why their work
-     interests me ("so <their work, in their words> really interests me"). Humble always (user 2026-11-25: "we need
-     to be more humble"): never grade myself ("great fit", "perfect fit", "ideal candidate"; qa.yaml
-     `banned_phrases` fails them), never tell them what they want and then claim it ("It looks like X wants Y.
-     That's my day job."); the reader judges the fit. Interest, learning and gratitude, not claims. <Company> is the company's real name, not a URL slug. Not yet
-     applied → "I'm about to apply to" (check `status.json`). The position is always a hyperlink: put
-     `"links": {"<Company> <role>": "<posting.json url>"}` in the draft; the Gmail draft and send add an HTML part
-     that links that text (user 2026-11-19).
-  5. "I've attached my résumé in case it's helpful." 6. The ask paragraph. 7. "Thank you and all the best," + name + LinkedIn.
-  Never start with the proof; never internal detail (ticket-level fixes, internal system names, test counts, latency numbers):
-  the résumé carries specifics. Overlap is framed from THEIR side (what their team needs), not my ticket.
-  Greenhouse posting → say why the referral helps: "<Company>'s Greenhouse reviews referrals first for job positions".
-- Sound like a person, not a model (user 2026-11-19: "so clear to see the AI"): plain verbs, uneven sentence
-  lengths, contractions, at most one idea per sentence. No stacked appositives ("X, the Y's Z for about N W daily"),
-  no neat triples ("fast, reliable, and scalable"), no colons or em dashes mid-sentence, no polished abstractions
-  ("correctness at volume", "high-stakes production work"). Vary the wording between emails; only the candidate's
-  fixed lines (greeting, the ask, sign-off) repeat. Still professional: no "lol",
-  no ellipses. The candidate's own edited email, when there is one, is the reference.
-- Content lessons (user feedback 2026-11-19; apply to every reader, not just the drafts that prompted them):
-  1. Reader first: classify the person (table above) before choosing a single sentence.
-  2. The ask matches their power: the decider gets "join the team", a peer at a big company gets "referral",
-     a recruiter gets "chat or advice". Asking a founder for a referral shows you didn't think.
-  3. Proof is chosen, not defaulted: list the posting's main ask, then pick the strongest true match on the résumé,
-     primary job first. Ask "is there a better example?" before keeping one.
-  4. Depth fits the reader: recruiter → the posting's keywords; engineer → named techniques; founder → outcomes.
-     Never employer-internal jargon.
-  5. Show interest, don't claim it: a concrete point they made (verified URL), or why they're the right person.
-     Never grade their idea ("you might be right", "great point"): a junior judging a senior's take reads as odd.
-     Build on it instead: what their point implies, tied to why this role caught your eye.
-  6. A project named gets its one result, briefly and with the résumé's own hedging (the résumé's own words, e.g. "should save ~<N> hours").
-- Bounce codes: `550 5.1.1` no such user = wrong address pattern, try the next one; `550 5.2.1` account inactive =
-  the pattern is right but the person likely left: verify they still work there (the candidate checks LinkedIn)
-  before any resend, and pick a new contact if not. Record every result with `careeros outreach email-result`
-  (delivered or bounced) so the company's format is learned; a resend reuses the candidate's sent text
-  (`candidate_edited: true` skips the word limit for it).
-- Lessons from the candidate's own sent edits (2026-11-19; their sent emails in `profile/voice/samples/` are the
-  best reference, read them first):
-  1. Lead the fit with primary-job production impact, scaled by tenure ("only <N> months in, <count> improvements
-     in production"), and AI or automation work that helped the team in production. A side project only when it is
-     the role's domain. Every fact and number comes from a `profile/master.yaml` bullet (cite its id); a claim the
-     candidate wrote in a sent email but master.yaml lacks is an Action Item to confirm, never reused.
-  2. A "you wrote X" opener survives only when it connects to the candidate personally ("as an engineer who builds
-     apps in my free time, I appreciate UX details like this"). Otherwise cut it and open with "I wanted to reach out
-     because I recently applied to…".
-  3. Recruiters: two techniques named as principles ("system design principles like lazy loading and prefetching"),
-     not a list of six.
-  4. Founders: congratulate the traction ("<their number> speaks to the value of the problem you solve"), then "I'd
-     love the opportunity to join your team, or even just hear about your experience"; a sized ask ("10 minutes").
-  5. "I've attached my résumé with more details on these accomplishments."
-  6. No emoji, even with alumni ("for some assistance if possible").
-- Self-review before showing or creating any Gmail draft: read each email top to bottom as the stranger would. Check
-  the order above, no sentence or idea said twice (including `your_line`, which is inserted after the greeting:
-  clear it when the body already covers it), no word like "daily" twice, no jargon, the role and the applied status
-  right, ≤130 words. Fix, then show.
-- Shared network (same school, employer, program or high school as the candidate, from `profile/master.yaml` and the
-  contact's profile): set `shared_network` (e.g. "State University alum") and write a short, warm note instead of a pitch.
-  The overlap is step 2 of the message order; the rest of the order still applies. Busy people skim; the overlap is the reason they reply.
-- Every claim traces to a bullet id or narrative id; numbers and tools exactly as in the bullet.
-  Placeholder bullets never. Record `bullet_ids` / `narrative_ids` per draft.
+- **Email shape, tone and wording: one source.** Read `profile/voice/email_standard.md` in full (missing, e.g. a profile made before
+  it existed → read `examples/profile/voice/email_standard.md` and add an Action Item to copy it into `profile/voice/`). It defines greeting, intro hook, body slots,
+  close per reader type, sign-off, length and tone. Copy its fixed lines word for word; generate only the hook and the
+  body slots; run its reader check before showing anything. Its tone section also applies to LinkedIn notes and
+  messages. Never add or follow a tone rule from anywhere else (this skill, old templates, memory). A new tone
+  correction from the candidate becomes a proposed diff to their `email_standard.md`, which they approve.
+- Why would THIS person help? Answer it before writing, in `why_refer` (the gate fails without it): shared background
+  (school, employer, program, city, uncommon path; verified from `profile/master.yaml` and the contact's profile,
+  never guessed; set `shared_network`), else their role or a verified point of theirs (research:
+  `docs/research/stranger-referrals.md`). Never mention a referral bonus; never state traits ("go-getter",
+  "passionate"). The gate fails both.
+- Reader type (picks the standard's close): `role` in contacts.json, `shared_network`, company size, who decides.
+  Founders and deciders at small companies never get a referral ask. Recruiters never get the referral line.
+- Proof is chosen, not defaulted: list the posting's main ask, then pick the strongest true match, primary job first.
+- Every claim traces to a bullet id or narrative id; numbers and tools exactly as in the bullet; placeholder bullets
+  never. Describe a proof at its true status ("delivered a fix for", "designed to protect"); never imply production
+  use the bullet doesn't state. A claim the candidate wrote in a sent email but master.yaml lacks is an Action Item to
+  confirm, never reused. Record `bullet_ids` / `narrative_ids` per draft.
 - One company/team fact per message, from `contacts.json`/posting/cover letter facts (source recorded).
-- Voice: warm, humble, brief and easy to read, like a person, not a status report. Follow the candidate's
-  template (the after-applying file in `profile/voice/followups/`) when present (greeting line, why I'd fit in 2-3 plain
-  reasons, résumé attached, one ask). Open with the person, in plain words a stranger understands: "I came across your
-  profile and saw that you lead <team> at <company>." Never name a source they would not recognise ("your Built In
-  interview"). Then one honest line on why that connects to me ("Payments at that scale are the kind of work I want
-  to do"). Use their CURRENT role only: verify it (company team page, recent news or post, dated within ~6 months;
-  record `role_verified` with url + date). If they have moved on, drop them unless they share a school or employer with
-  the candidate; then say it plainly ("I saw you were at <company> and that we both went to <school>"). For a recruiter, "so I thought you'd be the right person to reach out to". No praise. Then the fit sentence from
-  the message order. Fit reasons are impact, not stack: what the work means
-  (ships to production at an investment bank, high-stakes and fast-paced, builds with AI agents), never "Java and
-  Kafka at <employer>" or résumé numbers (user 2026-11-18). A friendly opener such as "I hope this message finds you well" is fine when the
-  template uses it (user 2026-11-17: the clipped "I applied. <résumé line>. Could you...?" emails read as robotic).
-  Vary the ask: a brief chat, a referral (employees only, not every email), or how to position myself in the process.
-  No flattery, no banned phrases, no em-dash > 1 per message, no rhetorical questions, no stacked numbers.
-- Plain text: bullet text may carry `**bold**` markers (résumé PDF only). Never copy them into a note, message or
-  email; any `**` in outreach.json hard-fails QA (`no_markdown_bold`).
-- Never claim a referral, a mutual contact, or that you were told to reach out. Never mention having
-  guessed the email.
-- Referral ask (employee contact, not a recruiter): ask them to submit the referral through the company's applicant
-  system, not just forward the resume. When `posting.json: ats` is `greenhouse`, name the Greenhouse referral form
-  (referrals entered there land in the recruiters' priority review queue; research/greenhouse.md s5). Other ATS:
-  ask them to use their company's internal referral process, with no claim about priority. Lead with a brief chat,
-  since a stranger needs a reason to refer: "If you have time, I'd love a quick chat. If you're busy but comfortable
-  referring me, that would mean a lot, since <Company>'s Greenhouse reviews referrals first. Totally understand if
-  not." (user 2026-11-19); keep the message at most 130 words (sign-off not counted). Recruiters never get this line. Never claim a referral that
-  was not agreed.
-- Use the contact's first name only if `confidence` is `high`; else open with "Hi," (no name).
-- Addressing by role: recruiter -> ask about process/timeline and offer the resume; hiring manager
-  -> one proof + one question about the team's system; team lead -> a specific technical question or
-  comment on their blog post/system + a light ask.
+- Use their CURRENT role only: verify it (company team page, recent news or post, dated within ~6 months; record
+  `role_verified` with url + date). If they have moved on, drop them unless they share a school or employer with
+  the candidate.
+- Write each message for one named person; no sentence repeated verbatim across a batch except the standard's fixed
+  lines. Prefer one strong contact per company.
+- Referral ask (employee, not a recruiter): ask them to use the company's applicant system. Greenhouse
+  (`posting.json: ats`) → name the Greenhouse referral form, with the standard's Greenhouse clause (referrals land in the recruiters' priority review queue;
+  research/greenhouse.md s5). Other ATS: their internal referral process, no priority claim.
+- Plain text: bullet text may carry `**bold**` markers (résumé PDF only). Never copy them into outreach; any `**`
+  in outreach.json hard-fails QA (`no_markdown_bold`).
+- Never claim a referral, a mutual contact, or that you were told to reach out. Never mention having guessed the email.
+- Bounce codes: `550 5.1.1` no such user = wrong address pattern, try the next one; `550 5.2.1` account inactive =
+  the pattern is right but the person likely left: the candidate verifies on LinkedIn before any resend. Record every
+  result with `careeros outreach email-result` (delivered or bounced) so the company's format is learned; a resend
+  reuses the candidate's sent text (`candidate_edited: true` skips the word limit and required-lines check).
 
 ## 3. Draft per contact
 
@@ -174,10 +81,8 @@ For each entry in `contacts.json.contacts` produce:
    team + "would like to connect". No links.
 2. `linkedin_message` (60-120 words): after connecting. Fact about their team, one proof with a
    number, the ask (15-min chat or "would you be the right person to ask about <role>?").
-3. `email`: when the job is already applied, this is the after-applying outreach (`post_apply_outreach.md`, ~100 words,
-   one hook, one or two proofs, not a mini cover letter). Otherwise: `subject` (<= 60 chars, e.g. "New grad backend
-   applicant: <role> at <company>"), `body` (at most 130 words before the sign-off; DEC-027's 120 raised 2026-11-19), in the message order above (bullet ids recorded), sign-off "Thank you and all the best," + name + LinkedIn
-   `identity.name` + LinkedIn URL (never the phone number) from `profile/master.yaml: identity`. `to` = `contact.email` if verified else
+3. `email`: written to the email standard (rule 2.1), cold or after applying. `subject` <= 60 chars, e.g.
+   "<role> at <company>". `to` = `contact.email` if verified else
    the first `email_candidates` entry with `to_confidence` copied from `email_confidence`.
 4. `followup_7d` (40-70 words, 3-4 sentences): same human voice rules as the main email: warm, short, plain words. Reference
    the first email, add one new point or restate the ask once. No guilt-trip, no "just bumping this", no "following up on my

@@ -1835,7 +1835,10 @@ def cmd_outreach_qa(args: argparse.Namespace) -> int:
                and (not args.contact or str(d.get("contact") or "").lower() == args.contact.lower())]
         for d in hit:
             d["your_line"] = args.line.strip()
-    probs = ho.gate_outreach(data, [str(b) for b in (s.qa.get("banned_phrases") or [])])
+    ocfg = s.qa.get("outreach") if isinstance(s.qa.get("outreach"), dict) else {}
+    probs = ho.gate_outreach(data, [str(b) for b in (s.qa.get("banned_phrases") or [])],
+                             int(ocfg.get("after_apply_max_words") or ho.MAX_WORDS),
+                             [str(x) for x in (ocfg.get("email_required_lines") or [])])
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     for d in data.get("drafts") or []:
         if isinstance(d, dict):

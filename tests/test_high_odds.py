@@ -286,3 +286,54 @@ def test_candidate_edited_text_skips_only_the_word_limit():
     assert any("too long" in p for p in h.draft_problems(long, []))
     assert not any("too long" in p for p in h.draft_problems({**long, "candidate_edited": True}, []))
     assert any("why_refer" in p for p in h.draft_problems({**long, "candidate_edited": True, "why_refer": ""}, []))
+
+
+def test_gate_word_limit_comes_from_caller():
+    msg = " ".join(["word"] * (h.MAX_WORDS + 5))
+    d = {**GOOD, "email": {**GOOD["email"], "body": msg}}
+    assert any("too long" in p for p in h.draft_problems(d, []))
+    assert not any("too long" in p for p in h.draft_problems(d, [], max_words=h.MAX_WORDS + 10))
+
+
+def test_cli_outreach_qa_word_limit_from_qa_yaml(settings, monkeypatch, capsys):
+    import argparse
+    import json
+
+    from careeros import cli
+
+    p = _job(settings, 9, 90, 5)
+    path = Store(settings).job_dir(p.job_id) / "outreach.json"
+    body = "Hi Jane,\n\n" + " ".join(["word"] * (h.MAX_WORDS + 5))
+    path.write_text(json.dumps({"drafts": [{**GOOD, "email": {**GOOD["email"], "body": body}}]}))
+    monkeypatch.setattr(cli, "_settings", lambda a: settings)
+    ns = argparse.Namespace(job_id=p.job_id, contact=None, line=None)
+    cli.cmd_outreach_qa(ns)
+    assert any("too long" in x for x in json.loads(path.read_text())["drafts"][0]["qa_problems"])
+    settings.qa["outreach"] = {"after_apply_max_words": h.MAX_WORDS + 20}
+    cli.cmd_outreach_qa(ns)
+    assert not any("too long" in x for x in json.loads(path.read_text())["drafts"][0]["qa_problems"])
+
+
+def test_gate_fails_draft_missing_required_line():
+    req = ["Thank you and all the best,"]
+    assert any("missing required line" in p for p in h.draft_problems(GOOD, [], required=req))
+    ok = {**GOOD, "email": {**GOOD["email"], "body": GOOD["email"]["body"] + "\n\nThank you and all the best,\nAlex"}}
+    assert not any("missing required line" in p for p in h.draft_problems(ok, [], required=req))
+    edited = {**GOOD, "candidate_edited": True}
+    assert not any("missing required line" in p for p in h.draft_problems(edited, [], required=req))
+
+
+def test_cli_outreach_qa_reads_required_lines(settings, monkeypatch):
+    import argparse
+    import json
+
+    from careeros import cli
+
+    p = _job(settings, 9, 90, 5)
+    path = Store(settings).job_dir(p.job_id) / "outreach.json"
+    path.write_text(json.dumps({"drafts": [dict(GOOD)]}))
+    monkeypatch.setattr(cli, "_settings", lambda a: settings)
+    settings.qa["outreach"] = {"email_required_lines": ["A line the draft lacks."]}
+    cli.cmd_outreach_qa(argparse.Namespace(job_id=p.job_id, contact=None, line=None))
+    d = json.loads(path.read_text())["drafts"][0]
+    assert d["qa_pass"] is False and any("missing required line" in x for x in d["qa_problems"])

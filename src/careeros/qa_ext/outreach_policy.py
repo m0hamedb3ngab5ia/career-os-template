@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from careeros.high_odds import missing_lines
 from careeros.outreach import OutreachPolicy, needs_manual_outreach
 from careeros.qa import count_words
 from careeros.qa_ext import outreach_data, outreach_items
@@ -39,10 +40,12 @@ DEFAULTS: dict[str, Any] = {
     "linkedin_message_max_words": 120,  # draft-outreach: 60-120 words
     "linkedin_note_max_chars": 300,     # linkedin_note.md: LinkedIn's hard limit
     "autosend_email_confidence": ["verified"],
+    "email_required_lines": [],         # fixed lines from profile/voice/email_standard.md (none = check off)
 }
 
 CHECKS = ("outreach_manual_contacts", "linkedin_draft_only", "linkedin_note_length", "email_autosend_verified",
-          "thank_you_manual", "outreach_word_counts", "outreach_cold_limit")
+          "thank_you_manual", "outreach_word_counts", "outreach_cold_limit",
+          "outreach_required_lines")
 LEVELS = {c: "hard" for c in CHECKS} | {"outreach_word_counts": "soft"}
 
 THANKS_KINDS = {"thank_you", "thanks", "post_interview_thanks", "interview_thanks"}
@@ -124,6 +127,7 @@ def check_outreach_policy(ck: Any) -> None:
     policy = OutreachPolicy(manual_if_connected=bool(pcfg.get("manual_if_connected", True)),
                             manual_if_mutuals=bool(pcfg.get("manual_if_mutuals", True)))
     autosend_ok = {_key(x) for x in (cfg["autosend_email_confidence"] or [])}
+    required = [str(x) for x in (cfg["email_required_lines"] or []) if str(x).strip()]
 
     contacts_raw = ck.contacts
     contacts: dict[str, dict[str, Any]] = {}
@@ -217,6 +221,10 @@ def check_outreach_policy(ck: Any) -> None:
             else:
                 lim = cfg["cold_email_max_words"]
             over("email.body", count_words(body), int(lim))
+            # 5b. the standard's fixed lines, in Claude-written outreach emails only
+            if kind not in THANKS_KINDS | STATUS_KINDS and d.get("candidate_edited") is not True:
+                for line in missing_lines(body, required):
+                    issues["outreach_required_lines"].append(f"{who} email.body: missing {line!r}")
         for f in ("followup_7d", "followup_14d"):
             if isinstance(d.get(f), str):
                 over(f, count_words(d[f]), int(cfg["status_followup_max_words"]))
@@ -263,5 +271,7 @@ def check_outreach_policy(ck: Any) -> None:
             "scheduled emails go to verified addresses only")
     _report(ck, "thank_you_manual", issues["thank_you_manual"], "thank-yous unscheduled")
     _report(ck, "outreach_word_counts", issues["outreach_word_counts"], "lengths within limits")
+    _report(ck, "outreach_required_lines", issues["outreach_required_lines"],
+            f"{len(required)} required line(s) present" if required else "no email_required_lines set")
     _report(ck, "outreach_cold_limit", issues["outreach_cold_limit"],
             "cold contacts: one outreach + at most one follow-up")
