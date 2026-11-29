@@ -336,9 +336,18 @@ def test_linkedin_note_chars_mismatch_warns(root):
 
 # ---- 6. cold contacts: one outreach + one follow-up ------------------------------------------------
 
-def test_cold_contact_may_get_7d_and_14d_followups(root):
+def test_cold_contact_gets_one_followup_by_default(root):
+    """Follow-up standard 2026-11-28: one follow-up for a cold contact unless second_after_days is set."""
     res = run(make(root, [draft("Jane Doe", followup_7d=words(40), followup_14d=words(40))], [contact("Jane Doe")]))
+    assert res["outreach_cold_limit"]["ok"] is False and "max 1" in res["outreach_cold_limit"]["detail"]
+
+
+def test_cold_contact_may_get_two_followups_when_second_is_on(root):
+    ck = make(root, [draft("Jane Doe", followup_7d=words(40), followup_14d=words(40))], [contact("Jane Doe")])
+    ck.pipeline_cfg = {**(ck.pipeline_cfg or {}), "follow_ups": {"second_after_days": 14}}
+    res = run(ck)
     assert res["outreach_cold_limit"]["ok"], res["outreach_cold_limit"]["detail"]
+    assert res["outreach_cold_limit"]["detail"].endswith("at most two follow-ups")
 
 
 def test_contact_who_replied_may_get_14d_followup(root):

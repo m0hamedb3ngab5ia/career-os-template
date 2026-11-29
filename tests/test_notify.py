@@ -649,3 +649,21 @@ def test_deadline_reach_first_and_watch_rows_get_prompts(env):
     notify._save(s, watch_pending=[p.job_id])
     (w,) = [x for x in notify.build_sections(s, TODAY) if x.key == "watch"][0].rows
     assert w.prompt.startswith("career-os digest: prepare Role 1")
+
+
+def test_second_follow_up_row_when_on_and_none_when_off(env):
+    """follow_ups.second_after_days: when on, the 14d nudge row keeps its "emailed" date and "follow-up ready"
+    chip; when off (default), a drafted 14d text is never offered."""
+    s, tr = env
+    s.pipeline["follow_ups"] = {"after_days": 2, "second_after_days": 5}
+    p = _job(s, tr, 1, applied="2026-12-31")
+    d = {"contact": "Ann Lee", "to": "x@example.com", "sent": True, "sent_at": "2026-11-10", "followup_7d": "a",
+         "followup_7d_sent_at": "2026-11-12", "followup_14d": "b"}
+    (Store(s).job_dir(p.job_id) / "outreach.json").write_text(json.dumps({"drafts": [d]}))
+    _follow_items(s, tr, p)
+    (sec,) = [x for x in notify.build_sections(s, TODAY) if x.key == "follow"]
+    assert sec.rows[0].chips == ["follow-up ready"] and "emailed Ann Lee 10 Nov" in sec.rows[0].note
+    s.pipeline["follow_ups"]["second_after_days"] = 0
+    tr.add_action_item("nudge", type="follow_up", job_id=p.job_id, detail="follow_up:outreach14", priority="M")
+    secs = [x for x in notify.build_sections(s, TODAY) if x.key == "follow"]
+    assert all("follow-up ready" not in r.chips for x in secs for r in x.rows)

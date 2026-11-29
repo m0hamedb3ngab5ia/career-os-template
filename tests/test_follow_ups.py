@@ -42,12 +42,29 @@ def _open(tr):
     return [i for i in tr.list_action_items() if i["Type"] == "follow_up"]
 
 
-def test_default_is_seven_days(env):
-    assert after_days(env[0]) == 7
+def test_default_is_two_days_and_no_second_follow_up(env):
+    """Follow-up standard 2026-11-28: 2 days after the send; one follow-up for a cold contact."""
+    from careeros.follow_ups import second_after_days
+    s = env[0]
+    s.pipeline.pop("follow_ups", None)
+    assert after_days(s) == 2 and second_after_days(s) == 0
+
+
+def test_second_follow_up_off_raises_no_second_item_or_due_date(env):
+    from careeros.follow_ups import contact_rows
+    s, tr = env
+    s.pipeline["follow_ups"] = {"after_days": 2, "second_after_days": 0}
+    p = _job(s, tr, 30, applied="2026-12-31")
+    _outreach(s, p, contact="Sam", to="s@x.com", sent_at="2026-11-01", followup_7d="a", followup_14d="b",
+              followup_7d_sent_at="2026-11-03")
+    raise_follow_ups(s, date(2026, 12, 1))
+    assert tr.list_action_items() == []
+    assert contact_rows(Store(s), s)[0]["FollowUpDue"] == ""
 
 
 def test_applied_job_with_no_reply_gets_one_deduped_item(env):
     s, tr = env
+    s.pipeline["follow_ups"] = {"after_days": 7}
     old = _job(s, tr, 1, applied="2026-11-05")
     _job(s, tr, 2, applied="2026-11-12")                  # only 4 days
     _job(s, tr, 3, applied="2026-11-01", status="screening")  # moved on
@@ -168,6 +185,7 @@ def test_outreach_email_result_inactive_mailbox_holds_and_keeps_the_format(env, 
 
 def test_7d_followup_sent_closes_item_and_14d_is_raised_later(env):
     s, tr = env
+    s.pipeline["follow_ups"] = {"after_days": 7, "second_after_days": 14}
     p = _job(s, tr, 20, applied="2026-12-31")
     _outreach(s, p, sent_at="2026-11-01", followup_7d="a", followup_14d="b")
     raise_follow_ups(s, TODAY)
@@ -190,6 +208,7 @@ def test_no_14d_text_means_no_second_item(env):
 def test_contact_rows_show_followed_up_and_next_due(env):
     from careeros.follow_ups import contact_rows
     s, tr = env
+    s.pipeline["follow_ups"] = {"after_days": 7, "second_after_days": 14}
     p = _job(s, tr, 22, applied="2026-12-31")
     _outreach(s, p, contact="Sam", to="s@x.com", sent_at="2026-11-01", followup_7d="a", followup_14d="b")
     assert contact_rows(Store(s), s)[0]["FollowUpDue"] == "2026-11-08"
@@ -205,6 +224,7 @@ def test_contact_rows_show_followed_up_and_next_due(env):
 
 def test_one_contact_waiting_on_7d_does_not_hide_anothers_14d(env):
     s, tr = env
+    s.pipeline["follow_ups"] = {"after_days": 7, "second_after_days": 14}
     p = _job(s, tr, 23, applied="2026-12-31")
     drafts = [{"sent": True, "contact": "A", "sent_at": "2026-11-01", "followup_7d": "a", "followup_14d": "b",
                "followup_7d_sent_at": "2026-11-09"},

@@ -599,7 +599,8 @@ SECTIONS: tuple[Section, ...] = (
 
 # Example config keys with no form control, and why. The coverage test fails on any key that is in neither.
 NOT_IN_UI: dict[tuple[str, str], str] = {
-    (P, "follow_ups.after_days"): "Chat-set nudge delay (days before a follow-up Action Item); default 7 is fine.",
+    (P, "follow_ups.after_days"): "Chat-set nudge delay (days before a follow-up Action Item); default 2 is fine.",
+    (P, "follow_ups.second_after_days"): "Chat-set second follow-up delay; default 0 (one follow-up per cold contact).",
     (P, "follow_ups.reach_out_window_days"): "Chat-set window (days) for the reach-out nag; default 14 is fine.",
     (T, "volume.season_multiplier"): "Named hiring-season windows (list); chat-edited.",
     (P, "runs.ranking.fresh_boost"): "Chat-set; default 20 is fine.",

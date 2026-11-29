@@ -127,6 +127,8 @@ style_rules:
 #   linkedin_message_max_words: 120
 #   email_required_lines: []      # hard (qa-review + `outreach qa`): fixed lines copied from
 #                                 # profile/voice/email_standard.md, e.g. ["I hope this message finds you well."]
+#   linkedin_banned_phrases: []   # hard (`outreach qa`): phrases banned in LinkedIn notes/messages only, e.g. an
+#                                 # email opener with no room on LinkedIn: ["I hope this message finds you well"]
 #   autosend_email_confidence: [verified]   # contacts.json email_confidence allowed on a scheduled email
 
 # pdf:                             # resume.pdf fidelity

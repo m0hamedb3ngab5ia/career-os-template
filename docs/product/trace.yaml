@@ -930,6 +930,9 @@ requirements:
     - test_sent_outreach_without_answer_gets_item_and_closes_on_reply
     - test_7d_followup_sent_closes_item_and_14d_is_raised_later
     - test_one_contact_waiting_on_7d_does_not_hide_anothers_14d
+    - test_default_is_two_days_and_no_second_follow_up
+    - test_second_follow_up_off_raises_no_second_item_or_due_date
+    - test_second_followup_refused_when_off_and_due_from_config
     - test_followup_refusals
     - test_outreach_sent_writes_sent_at_and_triggers_nudge
     - test_done_sticks_across_ticks

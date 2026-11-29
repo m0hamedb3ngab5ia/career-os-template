@@ -17,7 +17,7 @@ status follow-ups / thank-yous) and `<job>/contacts.json` (find-contacts: `conta
   outreach_word_counts      soft  word limits from qa.yaml `outreach` (defaults below; templates/outreach,
                                   templates/followup_email), and a stated `linkedin_note_chars` that is wrong
   outreach_cold_limit       hard  a cold contact (never replied, no interview) gets one outreach + at most one
-                                  follow-up
+                                  follow-up (two when pipeline.yaml follow_ups.second_after_days > 0)
 
 "Sent by the system" = `sent: true` unless `sent_by` is candidate/manual/user; `auto_send: true` also counts.
 A bare JSON list is read as `drafts[]`. Inputs come from the Checker: `ck.outreach` / `ck.outreach_error`,
@@ -124,6 +124,11 @@ def check_outreach_policy(ck: Any) -> None:
     cfg = {**DEFAULTS, **((ck.qa_cfg.get("outreach") or {}) if isinstance(ck.qa_cfg, dict) else {})}
     pcfg = ck.pipeline_cfg.get("outreach") or {}
     pcfg = pcfg if isinstance(pcfg, dict) else {}
+    fcfg = ck.pipeline_cfg.get("follow_ups") or {}
+    try:
+        max_fu = 2 if int((fcfg if isinstance(fcfg, dict) else {}).get("second_after_days") or 0) > 0 else 1
+    except (TypeError, ValueError):
+        max_fu = 1
     policy = OutreachPolicy(manual_if_connected=bool(pcfg.get("manual_if_connected", True)),
                             manual_if_mutuals=bool(pcfg.get("manual_if_mutuals", True)))
     autosend_ok = {_key(x) for x in (cfg["autosend_email_confidence"] or [])}
@@ -258,8 +263,8 @@ def check_outreach_policy(ck: Any) -> None:
             continue
         if pc["outreach"] > 1:
             flag("outreach_cold_limit", pc["who"], f"cold contact has {pc['outreach']} outreach drafts (max 1)")
-        if pc["followups"] > 2:  # 7d + 14d (draft-outreach: never a third email)
-            flag("outreach_cold_limit", pc["who"], f"cold contact has {pc['followups']} follow-ups (max 2)")
+        if pc["followups"] > max_fu:  # follow-up standard 2026-11-28: one, unless second_after_days is set
+            flag("outreach_cold_limit", pc["who"], f"cold contact has {pc['followups']} follow-ups (max {max_fu})")
 
     extras["manual_contacts"] = manual_names
     _report(ck, "outreach_manual_contacts", issues["outreach_manual_contacts"],
@@ -274,4 +279,4 @@ def check_outreach_policy(ck: Any) -> None:
     _report(ck, "outreach_required_lines", issues["outreach_required_lines"],
             f"{len(required)} required line(s) present" if required else "no email_required_lines set")
     _report(ck, "outreach_cold_limit", issues["outreach_cold_limit"],
-            "cold contacts: one outreach + at most one follow-up")
+            f"cold contacts: one outreach + at most {'two follow-ups' if max_fu == 2 else 'one follow-up'}")
