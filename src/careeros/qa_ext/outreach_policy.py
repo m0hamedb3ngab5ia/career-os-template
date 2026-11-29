@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from careeros.high_odds import missing_lines
 from careeros.outreach import OutreachPolicy, needs_manual_outreach
 from careeros.qa import count_words
 from careeros.qa_ext import outreach_data, outreach_items
@@ -72,10 +73,6 @@ def _email_body(d: dict[str, Any]) -> str | None:
     if isinstance(e, str) and e.strip():
         return e
     return str(d["body"]) if d.get("body") else None
-
-
-def _flat(text: str) -> str:
-    return " ".join(text.lower().split())
 
 
 def _is_linkedin(d: dict[str, Any]) -> bool:
@@ -226,10 +223,8 @@ def check_outreach_policy(ck: Any) -> None:
             over("email.body", count_words(body), int(lim))
             # 5b. the standard's fixed lines, in Claude-written outreach emails only
             if kind not in THANKS_KINDS | STATUS_KINDS and d.get("candidate_edited") is not True:
-                flat = _flat(body)
-                for line in required:
-                    if _flat(line) not in flat:
-                        issues["outreach_required_lines"].append(f"{who} email.body: missing {line!r}")
+                for line in missing_lines(body, required):
+                    issues["outreach_required_lines"].append(f"{who} email.body: missing {line!r}")
         for f in ("followup_7d", "followup_14d"):
             if isinstance(d.get(f), str):
                 over(f, count_words(d[f]), int(cfg["status_followup_max_words"]))

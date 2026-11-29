@@ -409,3 +409,10 @@ def test_required_lines_skip_candidate_text_and_other_kinds(root, kw):
     d = draft("Jane Doe", email={"subject": "x", "body": "Hi Jane, short."}, **kw)
     res = run(make(root, [d], [contact("Jane Doe")]))
     assert res["outreach_required_lines"]["ok"] is True
+
+
+def test_required_lines_match_curly_quotes_and_unicode_forms(root):
+    _required(root, ["I've attached my résumé in case it's helpful."])
+    body = "Hi Jane,\n\nI’ve attached my résumé in case it’s helpful."
+    res = run(make(root, [draft("Jane Doe", email={"subject": "x", "body": body})], [contact("Jane Doe")]))
+    assert res["outreach_required_lines"]["ok"] is True

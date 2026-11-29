@@ -38,8 +38,8 @@ referral drafts only; skip reading it and skip `careeros outreach check` (it exi
 
 ## 2. Rules
 
-- **Email shape, tone and wording: one source.** Read `profile/voice/email_standard.md` in full (`careeros init` copies the
-  default from `examples/profile/`; it never overwrites the candidate's own). It defines greeting, intro hook, body slots,
+- **Email shape, tone and wording: one source.** Read `profile/voice/email_standard.md` in full (missing, e.g. a profile made before
+  it existed → read `examples/profile/voice/email_standard.md` and add an Action Item to copy it into `profile/voice/`). It defines greeting, intro hook, body slots,
   close per reader type, sign-off, length and tone. Copy its fixed lines word for word; generate only the hook and the
   body slots; run its reader check before showing anything. Its tone section also applies to LinkedIn notes and
   messages. Never add or follow a tone rule from anywhere else (this skill, old templates, memory). A new tone

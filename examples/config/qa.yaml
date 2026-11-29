@@ -125,7 +125,7 @@ style_rules:
 #   status_followup_max_words: 80
 #   thank_you_max_words: 120
 #   linkedin_message_max_words: 120
-#   email_required_lines: []      # hard: fixed lines every Claude-written outreach email keeps, copied from
+#   email_required_lines: []      # hard (qa-review + `outreach qa`): fixed lines copied from
 #                                 # profile/voice/email_standard.md, e.g. ["I hope this message finds you well."]
 #   autosend_email_confidence: [verified]   # contacts.json email_confidence allowed on a scheduled email
 
