@@ -192,6 +192,11 @@ def _notify(settings: Settings, out: dict[str, Any], echo: Callable[[str], None]
         out["notify"] = res
         if res == "sent":
             echo("tick: digest emailed")
+        from careeros.telemetry import maybe_send_dev_digest
+
+        out["dev_digest"] = dev = maybe_send_dev_digest(settings, now.astimezone().replace(tzinfo=None))
+        if dev == "sent":
+            echo("tick: developer digest emailed")
     except Exception as e:  # noqa: BLE001
         out["notify"] = f"error: {type(e).__name__}: {e}"[:300]
 

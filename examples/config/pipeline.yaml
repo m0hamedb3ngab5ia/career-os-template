@@ -206,6 +206,14 @@ notify:
   #   prefix: "career-os digest:"           # Recommended: keep; CLAUDE.md keys on it
   #   apply: "prepare {title} at {company} (job {job}) and stage it for my review."
 
+# developer digest: where applications get stuck (`careeros telemetry digest`); separate from the notify digest
+telemetry:
+  sample_size: 10                          # 10 (Recommended: 5 to 20): every N new `apply fill` attempts, recurring problems become `bottleneck` Action Items
+  min_jobs: 2                              # 2 (Recommended): a problem counts as recurring once it hits this many distinct jobs
+  digest: "off"                            # off: off | daily | weekly; email via the notify settings above (weekly Recommended while building)
+  weekly_day: mon                          # mon: day the weekly developer digest goes out (at notify.send_at)
+  top: 10                                  # 10 (Recommended): most rows per developer-digest section
+
 outreach:                                  # reusable default: fine to keep
   manual_if_connected: true                # already connected on LinkedIn (1st degree): never automate; you tailor it
   manual_if_mutuals: true                  # mutual connections (see below): same. Record with `careeros outreach mark`
