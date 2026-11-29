@@ -18,7 +18,7 @@ Never add a one-off tone rule anywhere else.
 | Close | fixed per reader type | 2–3 sentences |
 | Sign-off | fixed | 3 lines |
 
-Whole email: 100–125 words, greeting through sign-off. Generated text is only the hook and the body slots;
+Whole email: 100–140 words, greeting through sign-off. Generated text is only the hook and the body slots;
 everything else is copied word for word. Put the fixed lines in `config/qa.yaml: outreach.email_required_lines`
 so the gate checks them.
 
