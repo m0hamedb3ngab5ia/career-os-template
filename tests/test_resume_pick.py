@@ -324,3 +324,20 @@ def test_reuse_preflight_runs_bullet_fidelity(root):  # an unsourced AI bullet w
     c = match.pick(Settings.load(root), d)
     assert c["action"] == "tailor" and "bullet_fidelity" in json.dumps(c["preflight"])
     assert not (d / "resume.txt").exists()
+
+
+def test_reuse_preflight_page_counts_the_refreshed_pdf(root, monkeypatch):  # DEC-021: a refresh that adds a page
+    real = match._render
+
+    def render(d, pdf):
+        text = real(d, pdf=False)
+        if pdf:
+            (d / "resume.pdf").write_bytes(_pdf(2))
+        return text
+
+    monkeypatch.setattr(match, "_render", render)
+    _stored_v1(root, [{"id": "experience-1.b1", "source": "acme.1", "text": ACME1.replace("2 million", "3 million")}])
+    d = _job(root, "j1")
+    c = match.pick(_settings_with_qa(root, resume={"max_pages": 1}), d)
+    assert c["action"] == "tailor" and "2 page" in c["reason"], c
+    assert not (d / "resume.txt").exists()

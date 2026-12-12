@@ -245,8 +245,9 @@ def _preflight(settings: Any, job_dir: Path, rid: str, v: dict[str, Any], doc: d
                gone: list[str] | None = None) -> dict[str, Any]:
     """DEC-021: deterministic QA checks on the reuse candidate; result cached in job_dir/preflight.json by input key
     (final QA and reruns read it instead of recomputing). Checks what `_link` would write: `doc` (refreshed
-    bullets; its stale snapshot PDF is not page-counted, `_link` re-renders it) else the version as stored, and
-    runs bullet_fidelity on its resume.json; a `gone` source fails it outright."""
+    bullets; page-counted from a fresh render, not the stale snapshot PDF) else the version as stored, and
+    runs bullet_fidelity on its resume.json; a `gone` source fails it outright. A refreshed `doc` is rendered to a
+    temporary PDF so its page count is checked too."""
     import shutil
     import tempfile
 
@@ -265,14 +266,17 @@ def _preflight(settings: Any, job_dir: Path, rid: str, v: dict[str, Any], doc: d
                 shutil.copyfile(vd / "resume.json", tmp / "resume.json")
             else:
                 (tmp / "resume.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-                try:
-                    text = _render(tmp, pdf=False)
+                try:  # render the PDF too: DEC-021 page-counts what `_link` will write
+                    text = _render(tmp, pdf=True)
                 except ValueError as e:  # placeholder / bold markup: the render would fail in prepare too
                     extra.append({"check": "render", "detail": str(e)})
+                pdf = tmp / "resume.pdf" if (tmp / "resume.pdf").is_file() else None
             fid = qa.bullet_provenance(tmp, settings.root)
             if not fid["ok"]:
                 extra.append({"check": "bullet_fidelity", "detail": str(fid.get("detail"))})
-    res = qa.preflight_resume(settings.qa or {}, text, pdf)
+            res = qa.preflight_resume(settings.qa or {}, text, pdf)  # inside: the temp PDF still exists
+    else:
+        res = qa.preflight_resume(settings.qa or {}, text, pdf)
     res["issues"] += extra
     res["ok"] = not res["issues"]
     res["key"] = _sha(json.dumps([res["key"], extra]))
