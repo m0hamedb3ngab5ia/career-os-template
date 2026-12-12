@@ -97,7 +97,9 @@ Hand off in `careeros jobs list --status queued --order urgent` order.
 Read `JOB/resume_choice.json` (written by `careeros run prepare` before this skill; REQ-112/113). If it is
 missing or has `"scored": false`, run `.venv/bin/careeros resume pick <job_id>` now (score.json exists after
 Step 1) and read it again (pick runs a deterministic QA preflight on a reuse candidate, writes `preflight.json`, and
-switches to `tailor` when banned phrases / page count would fail; DEC-021). Then obey `action`, never override it:
+switches to `tailor` when banned phrases / page count / bullet_fidelity would fail, or a bullet's master.yaml
+source is gone or a placeholder; DEC-021). On reuse, bullets whose text no longer matches master.yaml are refreshed
+to the current master text/variant and the résumé is re-rendered. Then obey `action`, never override it:
 - `reuse`: `resume.txt` / `resume.json` (and `resume.pdf` when the résumé had one) are already in `JOB`. Do NOT
   run tailor-resume and never edit the text. If `resume.pdf` is missing, `.venv/bin/careeros action add "export
   résumé <rid> as PDF for <job_id>" --type laptop_required --needs laptop`.

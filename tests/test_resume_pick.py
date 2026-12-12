@@ -268,3 +268,59 @@ def test_dec_021_force_tailor_skips_scoring_even_when_reuse_fits(root):
     c = match.pick(Settings.load(root), d, force_tailor=True)
     assert c["action"] == "tailor" and c["reason"] == "user chose tailor"
     assert json.loads((d / "resume_choice.json").read_text()) == c and not (d / "resume.txt").exists()
+
+
+# --- reuse refreshes master-sourced bullets (a corrected master.yaml fact never comes back from a snapshot) ---
+ACME1 = ("Built a **FastAPI** service in **Python** that ingests **Kafka** order events into **PostgreSQL**, "
+         "processing **2 million events per day**")
+ACME2_SHORT = "Shipped a **React/TypeScript** dashboard for **40 analysts**"
+
+
+def _stored_v1(root: Path, bullets: list[dict]) -> Path:
+    """A tailored résumé saved from job j0 whose resume.json (schema v1) carries `bullets` under Acme."""
+    d = _tailored_job(root, "j0")
+    doc = {"schema_version": 1, "identity": {"name": "Alex Example"},
+           "experience": [{"id": "experience-1", "source": "acme", "company": "Acme", "title": "Software Engineer",
+                           "start": "2026-06", "end": "Present", "bullets": bullets}]}
+    (d / "resume.json").write_text(json.dumps(doc))
+    match.save_tailored(Settings.load(root), d)
+    return d
+
+
+def test_reuse_refreshes_stale_master_bullets_and_rerenders(root):
+    import hashlib
+
+    from careeros import qa
+
+    _stored_v1(root, [  # stored before master.yaml was corrected: old numbers in text and in the short variant
+        {"id": "experience-1.b1", "source": "acme.1", "text": ACME1.replace("2 million", "3 million")},
+        {"id": "experience-1.b2", "source": "acme.2", "text": ACME2_SHORT.replace("40", "45")},
+        {"id": "experience-1.b3", "source": "acme.3", "text": "Contributed to containerizing three services"}])
+    d = _job(root, "j1")
+    c = match.pick(Settings.load(root), d)
+    assert c["action"] == "reuse", c
+    texts = [b["text"] for b in json.loads((d / "resume.json").read_text())["experience"][0]["bullets"]]
+    assert texts == [ACME1, ACME2_SHORT, "Contributed to containerizing three services"]  # trimmed match kept
+    txt = (d / "resume.txt").read_text()
+    assert "2 million" in txt and "3 million" not in txt and "45" not in txt
+    assert c["text_sha256"] == hashlib.sha256((d / "resume.txt").read_bytes()).hexdigest()
+    assert qa.bullet_provenance(d, root)["ok"]
+
+
+@pytest.mark.parametrize("source", ["acme.4", "acme.99"])  # now a placeholder / gone from master.yaml
+def test_reuse_rejected_when_bullet_source_is_placeholder_or_gone(root, source):
+    _stored_v1(root, [{"id": "experience-1.b1", "source": "acme.1", "text": ACME1},
+                      {"id": "experience-1.b2", "source": source, "text": "Was on call for a payments outage"}])
+    d = _job(root, "j1")
+    c = match.pick(Settings.load(root), d)
+    assert c["action"] == "tailor" and source in c["reason"] and c["preflight"]["ok"] is False
+    assert not (d / "resume.txt").exists()
+
+
+def test_reuse_preflight_runs_bullet_fidelity(root):  # an unsourced AI bullet would fail QA: no reuse
+    _stored_v1(root, [{"id": "experience-1.b1", "source": "acme.1", "text": ACME1},
+                      {"id": "experience-1.b2", "text": "Invented a fact"}])
+    d = _job(root, "j1")
+    c = match.pick(Settings.load(root), d)
+    assert c["action"] == "tailor" and "bullet_fidelity" in json.dumps(c["preflight"])
+    assert not (d / "resume.txt").exists()
