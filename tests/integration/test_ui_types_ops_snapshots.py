@@ -36,6 +36,9 @@ SIZES = {"storage"}  # byte counts and free disk space vary per machine
 @pytest.fixture
 def api(tmp_path, monkeypatch):
     monkeypatch.setenv("TZ", "UTC")
+    from careeros.runs import launchd
+    real_status = launchd.status  # never ask the dev machine's launchctl: an installed schedule flips `loaded`
+    monkeypatch.setattr(launchd, "status", lambda label, **kw: real_status(label, **{"launchctl": lambda a: (1, "", ""), **kw}))
     import time
     time.tzset()
     data = build_ui_data(make_temp_root(tmp_path / "repo"), NOW)

@@ -1,6 +1,8 @@
 """Headless fill of a saved Ashby-like form (static HTML mirroring jobs.ashbyhq.com's markup)."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from careeros.apply import gh_fill
@@ -32,6 +34,8 @@ def test_fill_ashby_form_reads_back(tmp_path):
     plan = {"ats": "ashby", "apply_url": page_file.as_uri(), "fields": [
         {"field_id": i, "label": i, "type": t, "value": v, "source": "profile"} for i, t, v in rows]}
     with gh_fill.sync_playwright() as p:
+        if not Path(p.chromium.executable_path).exists():  # local run without `playwright install chromium`; CI has it
+            pytest.skip("Playwright chromium not installed")
         b = p.chromium.launch()
         try:
             summary = gh_fill.fill(plan, b.new_page(), tmp_path)
