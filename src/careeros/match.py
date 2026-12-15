@@ -122,10 +122,14 @@ DEFAULT_MIN_TWEAK_GAIN = 5
 MAX_TWEAK_BULLETS = 3
 
 
-def _master_bullets(settings: Any) -> dict[str, str]:
+def _profile_index(settings: Any) -> Any:
     from careeros.qa import ProfileIndex, _load_yaml
 
-    idx = ProfileIndex(_load_yaml(settings.root / "profile" / "master.yaml"))
+    return ProfileIndex(_load_yaml(settings.root / "profile" / "master.yaml"))
+
+
+def _master_bullets(settings: Any) -> dict[str, str]:
+    idx = _profile_index(settings)
     return {bid: str(b.get("text") or "") for bid, b in idx.bullets.items() if not idx.is_placeholder(bid)}
 
 
@@ -155,16 +159,69 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _link(settings: Any, job_dir: Path, rid: str, v: dict[str, Any]) -> str:
+def _refreshed(settings: Any, vd: Path) -> tuple[dict[str, Any] | None, list[str]]:
+    """Reuse: the version's resume.json with every master-sourced bullet brought up to the current master.yaml,
+    so a corrected fact never comes back from an old snapshot. A bullet whose text is no longer the master text or
+    a variant (QA bullet_fidelity rule) takes the closest current one, i.e. the same variant kind (ties: `text`).
+    Returns (doc, gone): doc None when nothing changed (or no resume.json); `gone` = sources no longer in
+    master.yaml or now placeholders, which make the candidate unusable."""
+    import difflib
+
+    from careeros.qa import bullet_text_allowed, strip_bold
+
+    try:
+        doc = resumes.read_resume_json(vd / "resume.json")
+    except (OSError, ValueError):  # none (user-authored) or unreadable: preflight bullet_fidelity reports it
+        return None, []
+    idx, changed, gone = _profile_index(settings), False, []
+    for _, b in resumes.placed_bullets(doc):
+        src = b.get("source")
+        if not src:
+            continue
+        if src not in idx.bullets or idx.is_placeholder(src):
+            gone.append(str(src))
+            continue
+        mb = idx.bullets[src]
+        vs = mb.get("variants") or []
+        opts = [str(mb.get("text") or "")] + [str(x) for x in (vs.values() if isinstance(vs, dict) else vs)]
+        old = strip_bold(str(b.get("text") or ""))
+        if not bullet_text_allowed(old, [strip_bold(o) for o in opts]):
+            b["text"] = max(opts, key=lambda o: difflib.SequenceMatcher(None, old, strip_bold(o)).ratio())
+            changed = True
+    return (doc if changed else None), gone
+
+
+def _render(d: Path, pdf: bool) -> str:
+    """d/resume.json -> resume.txt (+ resume.tex and, with an engine, resume.pdf); returns the text."""
+    import io
+    from contextlib import redirect_stdout
+
+    mod = resumes._renderer()
+    with redirect_stdout(io.StringIO()):
+        mod.render_txt(d / "resume.json")
+        if pdf:
+            try:
+                mod.render(d / "resume.json", pdf=True)
+            except RuntimeError:  # render.CompileError: no PDF; prepare-job adds the export Action Item
+                (d / "resume.pdf").unlink(missing_ok=True)
+    return (d / "resume.txt").read_text(encoding="utf-8")
+
+
+def _link(settings: Any, job_dir: Path, rid: str, v: dict[str, Any], doc: dict[str, Any] | None = None) -> str:
     """Reuse: the chosen version becomes the job's résumé (resume.txt + resume.json, resume.pdf when known).
     Copies only from the version's own dir (ARCHITECTURE: tailored versions snapshot resume.json/pdf). A stale job
-    resume.pdf/tex is removed when the version has no PDF. Returns sha256 of the written resume.txt (DEC-007)."""
+    resume.pdf/tex is removed when the version has no PDF. `doc` = the version's resume.json with refreshed master
+    bullets (`_refreshed`): written and re-rendered instead of copying the stale snapshot. Returns sha256 of the
+    written resume.txt (DEC-007)."""
     import shutil
 
-    text = v["text"].rstrip() + "\n"
-    (job_dir / "resume.txt").write_text(text, encoding="utf-8")
     for f in ("resume.pdf", "resume.tex"):
         (job_dir / f).unlink(missing_ok=True)
+    if doc is not None:
+        (job_dir / "resume.json").write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return _sha(_render(job_dir, pdf=True))
+    text = v["text"].rstrip() + "\n"
+    (job_dir / "resume.txt").write_text(text, encoding="utf-8")
     vd = _vdir(settings, rid, v["n"])
     if (vd / "resume.json").exists():  # AI-tailored earlier: full QA needs its bullet ids
         shutil.copyfile(vd / "resume.json", job_dir / "resume.json")
@@ -184,14 +241,45 @@ def _link(settings: Any, job_dir: Path, rid: str, v: dict[str, Any]) -> str:
     return _sha(text)
 
 
-def _preflight(settings: Any, job_dir: Path, rid: str, v: dict[str, Any]) -> dict[str, Any]:
+def _preflight(settings: Any, job_dir: Path, rid: str, v: dict[str, Any], doc: dict[str, Any] | None = None,
+               gone: list[str] | None = None) -> dict[str, Any]:
     """DEC-021: deterministic QA checks on the reuse candidate; result cached in job_dir/preflight.json by input key
-    (final QA and reruns read it instead of recomputing)."""
+    (final QA and reruns read it instead of recomputing). Checks what `_link` would write: `doc` (refreshed
+    bullets; page-counted from a fresh render, not the stale snapshot PDF) else the version as stored, and
+    runs bullet_fidelity on its resume.json; a `gone` source fails it outright. A refreshed `doc` is rendered to a
+    temporary PDF so its page count is checked too."""
+    import shutil
+    import tempfile
+
     from careeros import qa
 
     vd = _vdir(settings, rid, v["n"])
-    pdf = next((p for p in (vd / "resume.pdf", vd / "original.pdf") if p.exists()), None)
-    res = qa.preflight_resume(settings.qa or {}, v["text"].rstrip() + "\n", pdf)
+    pdf = None if doc is not None else next((p for p in (vd / "resume.pdf", vd / "original.pdf") if p.exists()), None)
+    text = v["text"].rstrip() + "\n"
+    extra = [{"check": "bullet_fidelity", "detail": f"source '{s}' is no longer a master.yaml bullet or is a placeholder"}
+             for s in gone or []]
+    if not extra and (vd / "resume.json").is_file():
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            (tmp / "resume_choice.json").write_text(json.dumps({"rid": rid}), encoding="utf-8")  # DEC-020 user texts
+            if doc is None:
+                shutil.copyfile(vd / "resume.json", tmp / "resume.json")
+            else:
+                (tmp / "resume.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+                try:  # render the PDF too: DEC-021 page-counts what `_link` will write
+                    text = _render(tmp, pdf=True)
+                except ValueError as e:  # placeholder / bold markup: the render would fail in prepare too
+                    extra.append({"check": "render", "detail": str(e)})
+                pdf = tmp / "resume.pdf" if (tmp / "resume.pdf").is_file() else None
+            fid = qa.bullet_provenance(tmp, settings.root)
+            if not fid["ok"]:
+                extra.append({"check": "bullet_fidelity", "detail": str(fid.get("detail"))})
+            res = qa.preflight_resume(settings.qa or {}, text, pdf)  # inside: the temp PDF still exists
+    else:
+        res = qa.preflight_resume(settings.qa or {}, text, pdf)
+    res["issues"] += extra
+    res["ok"] = not res["issues"]
+    res["key"] = _sha(json.dumps([res["key"], extra]))
     cache = _json(job_dir / "preflight.json")
     if cache.get("key") == res["key"]:
         return cache
@@ -218,14 +306,15 @@ def pick(settings: Any, job_dir: Path, threshold: int | None = None, force_tailo
         b = m["resumes"][0]
         v = resumes.version(settings.root, b["rid"], b["version"])
         c.update(rid=b["rid"], version=b["version"], name=b["name"], author=v.get("author"), score=b["score"])
-        pre = _preflight(settings, job_dir, b["rid"], v) if b["score"] >= thr else None
+        fresh, gone = _refreshed(settings, _vdir(settings, b["rid"], b["version"])) if b["score"] >= thr else (None, [])
+        pre = _preflight(settings, job_dir, b["rid"], v, fresh, gone) if b["score"] >= thr else None
         if pre is not None and not pre["ok"]:  # DEC-021: QA would fail this résumé; tailor from the start
             why = "; ".join(i["detail"] for i in pre["issues"])
             c.update(action="tailor", preflight=pre,
                      reason=f"best résumé {b['name']!r} scores {b['score']} >= {thr} but fails QA preflight ({why}): full tailor")
         elif b["score"] >= thr:
             c.update(action="reuse", reason=f"best résumé {b['name']!r} scores {b['score']} >= {thr}", preflight=pre)
-            c["text_sha256"] = _link(settings, job_dir, b["rid"], v)
+            c["text_sha256"] = _link(settings, job_dir, b["rid"], v, fresh)
         else:
             sc, posting = _json(job_dir / "score.json"), _json(job_dir / "posting.json")
             gain_min = int((settings.targets.get("thresholds") or {}).get("min_tweak_gain", DEFAULT_MIN_TWEAK_GAIN))
