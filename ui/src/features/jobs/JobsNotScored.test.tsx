@@ -9,13 +9,13 @@ import { META, job } from "./fixtures";
 const NOW = Date.now();
 const daysAgo = (n: number) => new Date(NOW - n * 86_400_000).toISOString();
 const ROWS = [
-  job({ job_id: "q1", company: "Example Corp", title: "Platform Engineer", fit: null, status: null, selected: 0, prescore: 81, found_at: daysAgo(2) }),
-  job({ job_id: "o2", company: "Sample Labs", title: "Data Engineer", fit: null, status: null, selected: 0, prescore: 74, found_at: daysAgo(40) }),
-  job({ job_id: "l3", company: "Demo Inc", title: "Sales Engineer", fit: null, status: null, selected: 0, prescore: 18, found_at: daysAgo(1) }),
+  job({ job_id: "q1", company: "Example Corp", title: "Platform Engineer", fit: null, status: null, prescore: 81, found_at: daysAgo(2) }),
+  job({ job_id: "o2", company: "Sample Labs", title: "Data Engineer", fit: null, status: null, prescore: 74, found_at: daysAgo(40) }),
+  job({ job_id: "l3", company: "Demo Inc", title: "Sales Engineer", fit: null, status: null, prescore: 18, found_at: daysAgo(1) }),
 ];
 const TABS = { tabs: [
   { key: "recommended", label: "Recommended", count: 42 }, { key: "notscored", label: "Not scored", count: 3 },
-  { key: "saved", label: "Saved", count: 3 }, { key: "applied", label: "Applied", count: 2 }] };
+  { key: "applied", label: "Applied", count: 2 }] };
 
 function setup(rows = ROWS, extra: Record<string, unknown> = {}, path = "/jobs?tab=notscored") {
   const api = mockApi({

@@ -1,7 +1,7 @@
 {
   "tabs": [
     {
-      "count": 0,
+      "count": 1,
       "key": "recommended",
       "label": "Recommended"
     },
@@ -11,14 +11,9 @@
       "label": "In progress"
     },
     {
-      "count": 0,
+      "count": 1,
       "key": "notscored",
       "label": "Not scored"
-    },
-    {
-      "count": 2,
-      "key": "saved",
-      "label": "Saved"
     },
     {
       "count": 3,

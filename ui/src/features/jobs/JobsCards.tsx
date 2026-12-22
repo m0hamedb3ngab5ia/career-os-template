@@ -35,10 +35,6 @@ export function CardBody({ job, tab }: { job: JobListItem; tab: TabKey }) {
           </span>
         ) : tab === "inprogress" && job.progress ? (
           <span className={styles.saved}>{job.progress}</span>
-        ) : tab === "saved" ? (
-          <span className={styles.saved}>
-            <span className={styles.dot} aria-hidden="true" /> Saved
-          </span>
         ) : tab === "applied" && job.status ? (
           <StatusChip status={job.status} />
         ) : null}

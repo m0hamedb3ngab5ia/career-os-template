@@ -101,7 +101,7 @@ the UI has to stand on its own as an application, without a Claude Code session 
   - `qa.yaml`: critic pass threshold, max regenerations, banned phrases.
 - Profile, voice and templates are edited outside the UI for now (they are free text, not settings).
 - Locked rows show policy that the system enforces and a form can't turn off: LinkedIn is draft-only; thank-you
-  notes after interviews are always written by hand; Tier A is never auto-submitted (a run fills and stages it, you submit); runs submit only when `auto_submit` allows; ghost-job
+  notes after interviews are always written by hand; runs submit only when `auto_submit` allows; ghost-job
   checks only flag a dream company, never skip it (Safety › Ghost jobs); manual commands share the per-job lock with
   runs (Runs › Before each run).
 - Every row the Settings mockup shows is backed by a config key that code reads, or is one of those locked rows.
@@ -139,7 +139,7 @@ Writes `pipeline.yaml: runs`, `schedule` and `llm.allowed_tools`.
 | Ranking weights | sliders with a live preview of the next 5 jobs and their "why": freshness 60, fresh for 48 h, stale at 30 days, dream bonus 25, deadline bonus 15 within 7 days, fit weight 0.5 (prepare only), retry bonus 30, each marked (Recommended) |
 | Retry | attempts per job 2 (Recommended: retry once), then an Action Item on (Recommended) |
 | Prepare | "Stop preparing at today's apply cap" on (Recommended); shows today's cap from `careeros run cap` |
-| Auto-submit | shown **off and read-only**: "Runs never apply in this version". The `allow` / `manual` rule lists are visible (manual: Tier A, fit ≥ 85 (Recommended), with the fit threshold editable) so the policy can be reviewed before an apply path exists |
+| Auto-submit | shown **off and read-only**: "Runs never apply in this version". The `allow` / `manual` rule lists are visible (manual: fit ≥ 85 (Recommended), with the fit threshold editable) so the policy can be reviewed before an apply path exists |
 | Safety | "Run the setup check first" on (Recommended); required MCP servers for every run (empty (Recommended); the inbox sync job carries its own `gmail`); job lock expiry 120 min (Recommended); locked row "Manual commands during a run: Share the job lock" (a manual command on a job a run holds stops and says so) |
 | Allowed tools | the `llm.allowed_tools` list as removable chips (the shipped list (Recommended)); a note that a tool missing here ends a run with "Tool not allowed", never a hang |
 | Quiet hours and missed runs | on, 09:00 to 18:00 (Recommended); applies to score, prepare and inbox sync (they use Claude); prune ignores it. "Scout follows quiet hours" (`schedule.scout_quiet_hours`) off (Recommended: scout uses no Claude quota). Time zone: local (Recommended). "Missed runs" (`schedule.missed_runs`): **ask (Recommended)**, one catch-up prompt on Today and Runs · skip, missed slots are dropped. Missed runs never start on their own either way |

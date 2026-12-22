@@ -38,6 +38,9 @@ follow_ups:                                # reusable default: fine to keep
   reach_out_window_days: 14                # 14: applied jobs newer than this get one "reach out" Action Item
                                            # until you mark outreach sent (`careeros outreach sent <job>`)
 
+referral_first:                            # referral asks for dream-list jobs (`careeros tick`); nothing waits on them
+  enabled: true                            # true (Recommended): a LinkedIn search link to ask through, the same day
+
 schedule:                                  # reusable default: fine to keep. `careeros schedule install` adds a macOS
                                            # LaunchAgent that runs `careeros tick` every tick_minutes; the tick runs
                                            # whatever is due below. Follow-ups are not scheduled here.
@@ -46,23 +49,28 @@ schedule:                                  # reusable default: fine to keep. `ca
   quiet_hours: {start: "09:00", end: "18:00"}  # (Recommended) claude-using runs (score, prepare) never start
                                            # inside this window; scout and prune ignore it. null = no quiet hours
   missed_after_minutes: 60                 # 60 (Recommended): slots missed while the Mac slept or was off (by more
-                                           # than this) never auto-run; they collapse into ONE pending catch-up you
-                                           # start with `careeros run catch-up` (or dismiss with --dismiss)
+                                           # than this). Nightly score, prepare and apply then run once on wake;
+                                           # other jobs collapse into ONE pending catch-up (`careeros run catch-up`)
   missed_runs: ask                         # ask (Recommended): missed slots become that one catch-up prompt | skip:
-                                           # drop them (recorded in data/runs/schedule.json, no prompt). Never auto-run
+                                           # drop them (recorded in data/runs/schedule.json, no prompt)
   scout_quiet_hours: false                 # false (Recommended): scout uses no Claude quota, so it ignores quiet
                                            # hours; true = scout waits for them to end too
   jobs:                                    # each job: every_hours: N | every_days: N | at: ["HH:MM", ...] (local time)
     scout:   {every_hours: 3}              # 3 (Recommended: 2-3): `careeros scout --sync`; no quiet hours
     scout_targets: {every_hours: 1}        # 1 (Recommended): scout only watched companies' boards (dream_list,
                                            # boards[].watch: true) so day-one postings alert on day one
-    inbox_sync:                            # /inbox-sync (Gmail) twice a day. OFF until the inbox-sync skill is finished
+    inbox_sync:                            # /inbox-sync twice a day: reads Gmail in your signed-in Chrome (Claude in Chrome,
+                                           # read-only, own window); Chrome + extension must be on, else auth_required
       at: ["08:00", "18:00"]               # (Recommended) once enabled
       enabled: false                       # false (Recommended for now)
-      mcp_servers: [gmail]                 # must be logged in (run `claude`, /mcp, once): else the run stops auth_required
+      mcp_servers: []                      # [] (Recommended): no Gmail MCP needed; the Chrome tools come with the job
       allowed_tools_extra: [ToolSearch, mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__get_thread]
     score:   {at: ["01:00"]}               # nightly 01:00 (Recommended): `careeros run score` with runs.preset
     prepare: {at: ["02:00"]}               # nightly 02:00 (Recommended): `careeros run prepare`; never applies
+    apply:                                 # passive applying: today's remaining cap (targets.yaml volume) of ready
+      at: ["03:00"]                        # jobs, newest first, as one batch to submit; runs.auto_submit decides each
+      enabled: false                       # submit (Tier A / essays / flags stay staged). false (Recommended) until
+                                           # you trust QA; needs Chrome open with the Claude extension
     prune:   {every_days: 7}               # 7 = weekly (Recommended): `careeros prune --yes` (retention below)
   launchd_label: com.careeros.tick
 
@@ -85,6 +93,7 @@ llm:                                       # reusable default: fine to keep
     - Bash(date *)                         # WebSearch/WebFetch are dropped here (prompt injection): only prepare
                                            # gets WebSearch + WebFetch scoped to the company's domains
   model_hint: null                         # null = Claude Code default (Recommended); e.g. sonnet
+  models: {}                               # per step (score, prepare, apply, inbox_sync), wins over model_hint; e.g. {score: sonnet}
 
 runs:                                      # reusable default: fine to keep. `careeros run score|prepare`
   preset: medium                           # small | medium (Recommended) | large | max | custom
@@ -113,7 +122,7 @@ runs:                                      # reusable default: fine to keep. `ca
     deadline_bonus: 15                     # the posting closes within deadline_days
     deadline_days: 7
     fit_weight: 0.5                        # prepare runs only: points per fit point
-    fresh_boost: 20                        # 20 (Recommended): extra points for a posting younger than fresh_boost_hours; 0 = off
+    fresh_boost: 20                        # 20: extra points for a posting younger than fresh_boost_hours; 0 = off
     fresh_boost_hours: 72                  # 72 (Recommended)
     retry_bonus: 30                        # a job whose last attempt failed goes near the front of the next run
     referral_weight: 15                    # 15 (Recommended): prepare only; a 1st-degree connection at the company
@@ -132,20 +141,24 @@ runs:                                      # reusable default: fine to keep. `ca
   retry:
     max_attempts: 2                        # 2 (Recommended): a failed job is retried once in a later run...
     action_item: true                      # ...then becomes an Action Item (true, Recommended); it is never skipped
+  stuck:                                   # gap 6: prepared jobs that stopped short of applied (each scheduled apply)
+    max_retries: 3                         # 3 (Recommended): a needs_review job with a mechanical cause is re-queued...
+    backoff_hours: 12                      # ...waiting 12 h, then 24 h, 48 h; then one Action Item
+    alert_days: 2                          # doctor WARNs when a prepared job waits longer with no retry and no Action Item
   prepare:
     stop_at_daily_cap: true                # true (Recommended): stop preparing once the queued (ready to submit)
                                            # jobs fill today's apply cap (targets.yaml volume)
   auto_submit:                             # `run apply --job <id>` (one explicit job): 1 = may click submit, 0 = stage only
     enabled: false                         # false (Recommended)
     allow: [tier_c, tier_b]                # rules: tier_a|tier_b|tier_c, fit_gte_<n>, fit_lt_<n>, dream, category_<name>
-    manual: [tier_a, fit_gte_85]           # (Recommended) always manual; wins over allow. Tier A is manual regardless.
+    manual: [fit_gte_85]                   # (Recommended) always manual; wins over allow. Add tier_a to keep Tier A manual.
                                            # fit_gte_<n> threshold is yours: 85 (Recommended) = your best matches stay manual
 
 retention:                                 # reusable default: fine to keep. `careeros prune` (dry run unless --yes)
   screenshots_after_closed_days: 30        # rejected/withdrawn/ghosted jobs lose apply step screenshots after this
   keep_confirmation_screenshot: true       # ...but keep NN_confirmation.png as proof you applied
   unprepared_posting_days: 90              # found/scored/skipped postings: description trimmed to a short stub
-  run_logs_days: 30                        # 30 (Recommended): data/runs/<id>/run.log + raw stream output go after this
+  run_logs_days: 30                        # 30: data/runs/<id>/run.log + raw stream output go after this
   run_summaries_days: 365                  # 365 (Recommended): the whole run (run.json, attempts) goes after this
   tracker_closed_after_days: 7             # 7 (Recommended): `tracker sync` drops a Skipped-tab row once its posting
                                            # closed (closes_at passed, or the company's later scouts stopped seeing it
@@ -193,12 +206,14 @@ notify:
   digest: daily                            # daily: daily | weekly | off (urgent emails are separate)
   weekly_day: mon                          # mon: day the weekly digest goes out (at send_at)
   every_days: null                         # null: or a number (3 Recommended): send every N days instead of daily/weekly
-  apply_max: 10                            # 10 (Recommended: 5 to 15): most "Apply to these" jobs per digest, best fit first
   section_max: 5                           # 5 (Recommended: 3 to 8): most rows per digest section; the rest shows as "+N more: open Today"
   deadline_days: 7                         # 7 (Recommended: 5 to 14): list jobs and items closing/due within this many days
+  moved_forward_days: 7                    # 7 (Recommended): "You moved forward" (first section, subject "Next round: ...") lists jobs
+                                           # that entered screening/interview/offer within this many days
   urgent_min_fit: 85                       # 85 (Recommended): a new job at a watched company (dream_list or boards[].watch: true) at/above this fit is urgent
   day_one_hours: 24                        # 24 (Recommended): a new posting at a watched company this young alerts at
                                            # once after scout (Today item + urgent email), before it is scored
+  day_one_email: true                      # true (Recommended): also email day-one postings (unscored); false = Today item + digest only
   urgent: true                             # true: immediate "Urgent:" email for rare big things (e.g. a high match at a target company)
   email: null                              # your address (also the Gmail login)
   send_at: "08:00"                         # "08:00": local time; first `careeros tick` at/after it sends once a day
@@ -215,6 +230,11 @@ telemetry:
   digest: "off"                            # off: off | daily | weekly; email via the notify settings above (weekly Recommended while building)
   weekly_day: mon                          # mon: day the weekly developer digest goes out (at notify.send_at)
   top: 10                                  # 10 (Recommended): most rows per developer-digest section
+  scout_runs: 20                           # 20 (Recommended): a scout source that failed in any of the last N runs is listed with its failure %
+  scout_streak: 3                          # 3 (Recommended): a source failing this many runs in a row ranks as a top problem
+  retro_every: 10                          # 10 (Recommended): tick writes the whole-process retro daily and again every N new applications
+  retro_window_days: 14                    # 14 (Recommended): days of stage times, attempts and QA the retro looks at
+  confirm_after_days: 2                    # 2 (Recommended): retro flags an application with no confirmation email after N days
 
 outreach:                                  # reusable default: fine to keep
   manual_if_connected: true                # already connected on LinkedIn (1st degree): never automate; you tailor it
@@ -232,6 +252,12 @@ scoring:                                   # reusable default: fine to keep. Aut
   per_day: 300                             # 300 (Recommended): most score attempts per local day; then the run stops
   stale_days: 21                           # 21 (Recommended): postings older than this go after every fresh one
   min_prescore: 20                         # 20 (Recommended): quick match (0-100) below this is not auto-scored
+
+workday:                                   # reusable default: fine to keep. Workday job descriptions (Simplify
+                                           # listings) answer 429 per IP; every scout paces them and retries the misses
+  retry_per_run: 20                        # 20: stored Workday jobs without a description retried per scout, oldest first
+  interval_seconds: 6                      # 6: seconds between Workday requests (new listings and retries)
+  cooldown_minutes: 30                     # 30: pause after a 429 that sends no Retry-After
 
 match:                                     # reusable default: fine to keep. `careeros resume match <job>`
   synonyms:                                # spellings counted as the same skill (match score, DEC-003)

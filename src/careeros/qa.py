@@ -267,6 +267,12 @@ def _standard_hit(question: str, path: Path, patterns: list[tuple[str, list[re.P
     return hit[0] if hit else None
 
 
+def bullet_group(b: dict[str, Any]) -> str | None:
+    """master.yaml `group:` as a hashable key (a YAML list or number is stringified, never a crash)."""
+    g = b.get("group")
+    return str(g) if g not in (None, "", []) else None
+
+
 def _year(v: Any) -> str | None:
     if v is None:
         return None
@@ -728,6 +734,34 @@ class Checker:
         self.add(name, "hard", not hits,
                  "no unknown contact info, URLs, names or instruction echo" if not hits
                  else "not in profile or posting: " + "; ".join(hits))
+
+    def check_posting_instructions(self) -> None:
+        """Hard (REQ-108): the posting (or score-job's `injection_notes`) orders applicants or AI tools to put a word in
+        the application ("include the word 'banana'"), and an artifact did. Notes alone are listed, never a fail."""
+        from careeros.untrusted import requested_words
+
+        post = self.posting if isinstance(self.posting, dict) else {}
+        notes = (self.score or {}).get("injection_notes") if isinstance(self.score, dict) else None
+        notes = [n for n in (notes if isinstance(notes, list) else [notes]) if n]
+        # a note is a string, or {"text", "include"}: `include` = the word score-job saw requested, in any wording
+        asked = [str(n["include"]).strip() for n in notes if isinstance(n, dict) and str(n.get("include") or "").strip()]
+        notes = [str(n.get("text") or n.get("include")) if isinstance(n, dict) else str(n) for n in notes]
+        src = " \n".join([str(post.get("description_text") or ""), str(post.get("description_html") or ""), *notes])
+        known = json.dumps(_load_yaml(self.prof_path) or {}, ensure_ascii=False).lower()
+        words = [w for w in dict.fromkeys(asked + requested_words(src))  # a word already in the profile is the candidate's own
+                 if not re.search(r"(?<!\w)" + re.escape(w.lower()) + r"(?!\w)", known)]
+        docs = {"resume.txt": self.resume_txt or "", "cover_letter.md": self.cover_body,
+                "answers.json": " \n".join(str(a.get("answer") or "") for a in self.answers if isinstance(a, dict))
+                if isinstance(self.answers, list) else ""}
+        hits = [f"{f}: {w!r}" for w in words for f, t in docs.items()
+                if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", t, re.I)]
+        seen = "; ".join([repr(w) for w in words] + notes)
+        self.add("posting_instructions", "hard", not hits,
+                 "followed an instruction from the posting, remove it: " + "; ".join(hits) if hits
+                 else f"posting instructions noted, none followed: {seen}" if seen
+                 else "no instructions aimed at AI tools or applicants")
+        if seen and not hits:  # soft fail = a warning, so a passing note stays visible to the reviewer
+            self.add("posting_instruction_notes", "soft", False, f"posting carries instructions (not followed): {seen}")
 
     def check_example_identity(self) -> None:
         """Hard fail when resume.txt or cover_letter.md carries the fictional example candidate's name or
@@ -1249,6 +1283,19 @@ class Checker:
         def same(ans: Any, want: Any) -> bool:
             return ans in (None, "") if want is None else (ans is not None and str(ans).strip() == str(want).strip())
 
+        def ok_for(a: dict, want: Any) -> bool:
+            """Equal to the stored value, or the form's own wording of it: the record names the stored value it
+            adapted (`adapted_from` == stored) and the answer is one of the listed `options`, or (free text) carries `approved_by`.
+            ponytail: trusts the record's `adapted_from`; upgrade = semantic check of option vs stored value."""
+            if same(a.get("answer"), want):
+                return True
+            src, opts = a.get("adapted_from"), a.get("options")
+            if want is None or src is None or str(src).strip() != str(want).strip():
+                return False
+            if isinstance(opts, list):  # a dropdown: the answer must be one of the form's own options
+                return str(a.get("answer")).strip() in {str(o).strip() for o in opts}
+            return bool(str(a.get("approved_by") or "").strip())  # free-text reformat: the candidate approved it
+
         company = str(self.posting.get("company", "")).strip() if isinstance(self.posting, dict) else ""
         problems = []
         for i, a in enumerate(self.answers):
@@ -1259,19 +1306,22 @@ class Checker:
             hit = _standard_hit(question, self.standard_answers_path, patterns, company or None) if sa is not None else None
             if hit is not None:
                 # the question's own pattern match decides the key, whatever type/standard_key the record says
-                if not same(ans, table[hit]):
+                if not ok_for(a, table[hit]):
                     problems.append(f"#{i}: question matches standard '{hit}' but the answer differs")
                 continue
             if a.get("type") == "standard":
                 key = a.get("standard_key")
                 if sa is None:
                     problems.append(f"#{i}: {self.standard_answers_path.name} missing")
-                elif not key or str(key) not in table:
+                elif key is None:
+                    pass  # profile field / non-standard question: nothing stored to compare with
+                elif str(key) not in table:
                     problems.append(f"#{i}: standard_key {key!r} not in {self.standard_answers_path.name}")
                 else:
-                    if not same(ans, table[str(key)]):
+                    if not ok_for(a, table[str(key)]):
                         problems.append(f"#{i}: {key} answer differs from {self.standard_answers_path.name}")
-            elif a.get("class") in ("sensitive", "salary_freeform") and ans not in (None, ""):
+            elif (a.get("class") in ("sensitive", "salary_freeform") and ans not in (None, "")
+                  and not str(a.get("approved_by") or "").strip()):  # approved_by = candidate's explicit approval
                 problems.append(f"#{i}: {a.get('class')} answer must be left for the candidate (Action Item)")
         self.add("standard_answers", "hard", not problems,
                  "standard answers match profile" if not problems else "; ".join(problems))
@@ -1408,6 +1458,21 @@ class Checker:
             self.add("voice_verified", "soft", False, "voice_verified=false (no voice samples yet)")
         if "?" in self.cover_body:
             self.add("no_rhetorical_questions", "soft", False, "question mark in cover letter body")
+
+    def check_same_work(self) -> None:
+        """Hard: two résumé bullets whose master.yaml bullets share a `group:` (same work told twice)."""
+        seen: dict[str, str] = {}
+        dupes = []
+        for bid in sorted(self._cited_ids().get("resume.json", set())):
+            g = bullet_group(self.profile.bullets.get(bid) or {})
+            if not g:
+                continue
+            if g in seen:
+                dupes.append(f"{seen[g]} and {bid} (group {g!r})")
+            else:
+                seen[g] = bid
+        self.add("same_work", "hard", not dupes, "no two bullets share a group" if not dupes
+                 else "same work twice, keep one: " + "; ".join(dupes))
 
     def check_close_variant(self) -> None:
         """Soft: the letter's `close_variant` was already used in another letter to the same company
@@ -1560,10 +1625,12 @@ class Checker:
         self.check_banned()
         self.check_confidential()
         self.check_untrusted_content()
+        self.check_posting_instructions()
         self.check_example_identity()
         self.check_word_counts()
         self.check_em_dashes()
         self.check_truth_trace()
+        self.check_same_work()
         self.check_bullet_fidelity()
         self.check_tweak_cap()
         self.check_entry_headers()

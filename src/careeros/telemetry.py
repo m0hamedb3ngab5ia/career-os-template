@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+from careeros import funnel, scout_health
 from careeros.apply.gh_fill import _CONSENT
 from careeros.config import Settings
 from careeros.store import Store
@@ -304,36 +305,175 @@ def _trend(b: dict[str, Any]) -> str:
                                                          "down" if b["recent"] < b["prior"] else "flat")
 
 
-def digest(s: Settings, today: date) -> tuple[str, str]:
-    """Developer digest: (subject, plain-text body)."""
+_GROUP = {"empty_required": "required questions left empty", "failed": "fields failed", "not_on_form": "fields not on the form"}
+
+
+def _fill_problems(fixable: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    """Bottlenecks sharing a kind + fix become one problem: (headline, detail, fix), rank order kept."""
+    by: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for b in fixable:
+        by.setdefault((b["kind"], b["fix"]), []).append(b)
+    out = []
+    for g in by.values():
+        b = g[0]
+        labels = [x["label"] for x in g]
+        head = (f"{b['kind']}: {b['label']}" if len(g) == 1 else
+                f"{len(g)} {_GROUP.get(b['kind'], b['kind'] + ' problems')}: " + "; ".join(labels[:4])
+                + (f" +{len(g) - 4} more" if len(g) > 4 else ""))
+        ats = sorted({a for x in g for a in x["ats"]})
+        trends = sorted({_trend(x) for x in g})
+        detail = f"{_n(max(x['jobs'] for x in g))}{', ' + '/'.join(ats) if ats else ''}; " + (
+            "new this week" if trends == ["new"] else "trend " + "/".join(trends))
+        out.append((head, detail, b["fix"]))
+    return out
+
+
+def _problems(m: dict[str, Any], fixable: list[dict[str, Any]],
+              name: Callable[[str], str] = str) -> list[tuple[str, str, str, str]]:
+    """Everything worth fixing, worst first: (tone, headline, detail, fix). Jobs by `name` (company, title), never id."""
+    bo, sp, cf, fu = m["bounces"], m["submit_problems"], m["confirmation"], m["follow_up"]
+    bad, warn = [], []
+    if bo["addresses"] >= 10 and (bo["rate_pct"] or 0) >= 30:
+        top = f"; the {bo['by_pattern'][0][0]} guess bounced {bo['by_pattern'][0][1]}x" if bo["by_pattern"] else ""
+        bad.append(("bad", f"{bo['rate_pct']}% of emails bounce", f"{bo['bounced']} of {bo['addresses']} addresses{top}",
+                    "Send only to addresses Apollo/Hunter verified or that delivered before; draft LinkedIn notes for the rest."))
+    if sp["clicked_not_submitted"]:
+        bad.append(("bad", f"{len(sp['clicked_not_submitted'])} applications clicked submit but never went through",
+                    "; ".join(name(j) for j in sp["clicked_not_submitted"][:3])
+                    + (f" +{len(sp['clicked_not_submitted']) - 3} more" if len(sp["clicked_not_submitted"]) > 3 else ""), "Check each job for a confirmation; if it never went through, rerun `careeros run apply --job <id>`."))
+    if cf["n"] >= 5 and len(cf["unconfirmed"]) * 2 >= cf["n"]:
+        warn.append(("warn", f"{len(cf['unconfirmed'])} of {cf['n']} applications have no confirmation email",
+                     "a missing email can mean the submit failed", "Run inbox-sync; still none after that means check those submits."))
+    if fu["missed"]:
+        warn.append(("warn", f"{len(fu['missed'])} applications got no outreach and no reply", f"outreach sent for "
+                     f"{fu['outreach_pct']}% of applications", "Paste into Claude: career-os digest: show my applied jobs "
+                     "with no outreach yet and draft notes for the best ones."))
+    return bad + warn + [("warn", *x) for x in _fill_problems(fixable)]
+
+
+def _dev(s: Settings, today: date) -> dict[str, Any]:
+    from careeros import notify, retro
+
     c, fills = config(s), load_fills(s)
     top = current(s, today)
-    fixable = [b for b in top if b["kind"] not in ("stop", "waiting")]
-    lines = [f"career-os developer digest {today.isoformat()}", "", "Top bottlenecks (fill problems, by jobs hit)"]
-    for i, b in enumerate(fixable[: c["top"]], 1):
-        ats = f", {'/'.join(b['ats'])}" if b["ats"] else ""
-        lines += [f"{i}. {b['kind']}: {b['label']} ({_n(b['jobs'])}{ats}; last 7d {b['recent']}, before "
-                  f"{b['prior']}: {_trend(b)})", f"   Fix: {b['fix']}"]
-    if not fixable:
-        lines.append("none recorded yet")
+    fixable = [b for b in top if b["kind"] not in ("stop", "waiting")][: c["top"]]
+    m = retro.compute(s, today)
+    st = Store(s)
+
+    def name(jid: str) -> str:
+        p = st.load_posting(jid)
+        return f"{p.company}, {p.title}" if p else jid
+    sc = [("bad" if f["flagged"] else "warn", f"Scout source {scout_health.headline(f)}", scout_health.detail(f),
+           f"rerun `careeros scout --only \"{f['company']}\"` and read the error: fix the adapter, the slug, "
+           "or start what the source needs (Handshake: the apply browser)") for f in scout_health.failing(s)]
+    probs = [p for p in sc if p[0] == "bad"] + _problems(m, fixable, name) + [p for p in sc if p[0] == "warn"]
+    verdict = (f"{len(probs)} problem{'s' if len(probs) != 1 else ''} to fix. Worst: {probs[0][1]}." if probs
+               else f"Nothing to fix: {len(fills)} form fills, no recurring problem.")
     timed = [r["fill_s"] for r in fills if isinstance(r.get("fill_s"), (int, float))]
-    refused = [r for r in fills if r.get("refusals")]
     by_ats: dict[str, int] = defaultdict(int)
     for r in fills:
         by_ats[str(r.get("ats"))] += 1
-    lines += ["", "Fill health", f"fills: {len(fills)} ({', '.join(f'{k} {v}' for k, v in sorted(by_ats.items()))})",
-              f"refused before the browser: {len(refused)}",
+    health = [f"fills: {len(fills)} ({', '.join(f'{k} {v}' for k, v in sorted(by_ats.items()))})",
+              f"refused before the browser: {sum(1 for r in fills if r.get('refusals'))}",
               f"with failed fields: {sum(1 for r in fills if r.get('failed'))}",
               f"left required fields empty: {sum(1 for r in fills if r.get('empty_required'))}"]
     if timed:
-        lines.append(f"median fill time: {statistics.median(timed):.1f}s")
-    for title, kind in (("Pipeline stops (why jobs stop short of applied)", "stop"),
-                        ("Waiting on you (open Action Items by type)", "waiting")):
-        rows = [b for b in top if b["kind"] == kind][: c["top"]]
-        lines += ["", title] + ([f"- {b['label']}: {_n(b['jobs'])} ({_trend(b)})" for b in rows] or ["none"])
-    lines += ["", "Recurring fill bottlenecks also land as `bottleneck` Action Items every "
-                  f"{c['sample_size']} fills. Nothing is auto-fixed."]
-    return f"career-os dev: {len(fixable)} fill bottlenecks, {len(fills)} fills", "\n".join(lines) + "\n"
+        health.append(f"median fill time: {statistics.median(timed):.1f}s")
+    lists = [(t, [f"{b['label']}: {_n(b['jobs'])} ({_trend(b)})" for b in top if b["kind"] == k][: c["top"]] or ["none"])
+             for t, k in (("Pipeline stops (why jobs stop short of applied)", "stop"),
+                          ("Waiting on you (open Action Items by type)", "waiting"))]
+    head = (probs[0][1].split(": ")[0] if probs[0][1][:1].isdigit() else probs[0][1]) if probs else "all clear"
+    subject = f"{notify.TELEMETRY}: " + (head if len(head) <= 35 else head[:34].rstrip() + "\u2026")
+    return {"funnel": funnel.compute(s, today), "today": today, "fills": fills, "timed": timed, "m": m, "probs": probs, "verdict": verdict,
+            "health": health, "lists": lists, "subject": subject, "retro": retro.render(m, retro.last(s)).rstrip(),
+            "sample": c["sample_size"], "ids": m["submit_problems"]["clicked_not_submitted"],
+            "never": scout_health.never_checked(s)}
+
+
+_DEV_FOOT = ("Recurring fill bottlenecks also land as `bottleneck` Action Items every {n} fills. Nothing is auto-fixed. "
+             "Sent by career-os; change it in pipeline.yaml telemetry.digest.")
+
+
+def digest(s: Settings, today: date) -> tuple[str, str]:
+    """Developer digest: (subject, plain-text body). Verdict first, then each problem with its fix, then the numbers."""
+    d = _dev(s, today)
+    top, tail = funnel.sections(d["funnel"])
+    lines = []
+    for title, rows in top:
+        lines += [f"{title}: {rows[0]}" if len(rows) == 1 else title, *([] if len(rows) == 1 else [f"- {r}" for r in rows]), ""]
+    lines += [d["verdict"], ""]
+    for i, (_t, head, detail, fix) in enumerate(d["probs"], 1):
+        lines += [f"{i}. {head} ({detail})", f"   Fix: {fix}"]
+    for title, rows in tail:
+        lines += ["", title] + [f"- {r}" for r in rows]
+    lines += ["", "Fill health", *d["health"]]
+    if d["never"]:
+        lines += ["", "Scout sources never checked: " + ", ".join(d["never"])]
+    for title, rows in d["lists"]:
+        lines += ["", title] + [f"- {r}" for r in rows]
+    lines += ["", "-" * 40, d["retro"], "", _DEV_FOOT.format(n=d["sample"])]
+    return d["subject"], "\n".join(lines) + "\n"
+
+
+_MORE = "Full numbers: run `careeros telemetry digest` or ask Claude for the career-os dev digest."
+
+
+def digest_email(s: Settings, today: date) -> tuple[str, str, str]:
+    """Short email: verdict, the one fix, the next 3 problems by name. Full detail stays in `careeros telemetry digest`."""
+    from careeros import mailstyle as ms
+
+    d = _dev(s, today)
+    m, probs = d["m"], d["probs"]
+    bo, cf = m["bounces"], m["confirmation"]
+    rest = [h for _t, h, _d, _f in probs[1:4]] + ([f"+{len(probs) - 4} more"] if len(probs) > 4 else [])
+    top, tail = funnel.sections(d["funnel"])
+    text = [f"{title}: {rows[0]}" for title, rows in top] + [""]
+    for title, rows in tail:
+        text += [title] + [f"- {x}" for x in rows] + [""]
+    text += [d["verdict"], ""]
+    if probs:
+        t, head, detail, fix = probs[0]
+        text += [f"Fix first: {head} ({detail}).", f"Do this: {fix}"]
+    if rest:
+        text += ["", "Also:"] + [f"- {x}" for x in rest]
+    fl = freelance_lines(s)
+    if fl:
+        text += ["", "Freelance feeds:"] + [f"- {x}" for x in fl]
+    if d["never"]:
+        text += ["", "Scout sources never checked: " + ", ".join(d["never"])]
+    if d["ids"]:   # for the `--job <id>` commands above; one list at the end, never inline
+        text += ["", "Job ids (submit clicked, not confirmed): " + ", ".join(d["ids"])]
+    text += ["", _MORE]
+    tiles = [(str(len(d["fills"])), "form fills", f"median {statistics.median(d['timed']):.0f}s" if d["timed"] else ""),
+             (f"{bo['rate_pct']}%" if bo["rate_pct"] is not None else "n/a", "outreach emails bounced",
+              f"{bo['bounced']} of {bo['addresses']}"),
+             (f"{len(cf['unconfirmed'])}/{cf['n']}", "applications with no confirmation email", "")]
+    blocks = [*(ms.callout(title, rows[0], "", "bad") if title == "Biggest jam" else ms.section(title, rows)
+                for title, rows in top), *(ms.section(title, rows) for title, rows in tail),
+              ms.verdict(d["verdict"], probs[0][0] if probs else "good"), ms.stats(tiles)]
+    if probs:
+        blocks.append(ms.callout("Fix first", f"{head} ({detail}).", fix, t))
+    if rest:
+        blocks.append(ms.section("Also", rest))
+    if fl:
+        blocks.append(ms.section("Freelance feeds", fl))
+    if d["never"]:
+        blocks.append(ms.section("Scout sources never checked", [", ".join(d["never"])]))
+    if d["ids"]:
+        blocks.append(ms.section("Job ids (submit clicked, not confirmed)", [", ".join(d["ids"])]))
+    html = ms.page("career-os telemetry", today.strftime("%a %d %b %Y"), blocks, footer=_MORE)
+    return d["subject"], "\n".join(text) + "\n", html
+
+
+def freelance_lines(s: Settings) -> list[str]:
+    """Last freelance run's drop counts and feed problems: pipeline health, kept out of the Jobs email."""
+    from careeros import freelance
+
+    st = freelance.load_stats(s)
+    if not st:
+        return []
+    dropped = ", ".join(f"{k}: {n}" for k, n in sorted((st.get("dropped") or {}).items(), key=lambda x: -x[1]))
+    return [f"run {st.get('date')}: dropped " + (dropped or "none"), *(st.get("notes") or [])]
 
 
 _DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -358,8 +498,8 @@ def maybe_send_dev_digest(s: Settings, now: datetime, *, sender: Callable[..., N
     if now.strftime("%H:%M") < nc["send_at"]:
         return "too_early"
     try:
-        subject, body = digest(s, today)
-        (sender or notify.smtp_send)(nc, subject, body, (keychain or notify.keychain_password)(nc["email"]))
+        subject, body, html = digest_email(s, today)
+        (sender or notify.smtp_send)(nc, subject, body, (keychain or notify.keychain_password)(nc["email"]), html=html)
         _save(s, dev_last_sent=today.isoformat())
     except Exception as e:  # noqa: BLE001 - never crash the tick; the message never contains the password
         return f"error: {type(e).__name__}: {e}"[:200]

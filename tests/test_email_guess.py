@@ -11,6 +11,7 @@ from careeros.email_guess import (
     company_domain,
     email_candidates,
     hunter_domain_search,
+    hunter_verify,
     outreach_targets,
 )
 
@@ -36,6 +37,15 @@ def test_company_domain_prefers_config_then_posting_url(settings):
     assert company_domain(settings, "Acme Robotics", "https://boards.greenhouse.io/acme/1") == ("acmerobotics.ai", "high")
     assert company_domain(settings, "Quillstone", "https://careers.quillstone.com/jobs/1") == ("quillstone.com", "high")
     assert company_domain(settings, "Quill Stone", "https://jobs.lever.co/x/1") == ("quillstone.com", "low")
+
+
+def test_company_domain_ignores_a_posting_host_that_is_not_the_company(settings):
+    """A small job board missing from the ATS list must not become the email domain."""
+    assert company_domain(settings, "Quillstone", "https://careers.hirebase.com/careers/quillstone/jobs/1") == (
+        "quillstone.com", "low")
+    assert company_domain(settings, "Ember Labs", "https://emberlabs.io/careers/1") == ("emberlabs.io", "high")
+    # a brand or acronym host is still the company's own when the board path does not name the company
+    assert company_domain(settings, "Initech", "https://itk.com/careers/job/123") == ("itk.com", "high")
 
 
 HUNTER = {"data": {"domain": "acme.com", "pattern": "{f}{last}", "emails": [
@@ -330,3 +340,21 @@ def test_learned_patterns_order_guesses_and_drop_failed_ones(tmp_path):
     # a bounce can land minutes after a send was recorded as delivered: the bounce wins
     record_email_result(f, "jdoe@acme.com", "Jane Doe", ok=False)
     assert learned_pattern(f, "acme.com") == {"works": None, "failed": ["{first}.{last}", "{f}{last}"]}
+
+
+def test_hunter_verify_returns_status_key_in_header_only():
+    seen = {}
+
+    def fetch(url, key):
+        seen["url"], seen["key"] = url, key
+        return json.dumps({"data": {"status": "invalid", "result": "undeliverable"}})
+
+    assert hunter_verify("KEY", "sam@acme.com", fetch=fetch) == "invalid"
+    assert "email=sam%40acme.com" in seen["url"] and "KEY" not in seen["url"] and seen["key"] == "KEY"
+
+
+def test_hunter_verify_error_is_none():
+    def boom(url, key):
+        raise OSError("429")
+
+    assert hunter_verify("KEY", "sam@acme.com", fetch=boom) is None

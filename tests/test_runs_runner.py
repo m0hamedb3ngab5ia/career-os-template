@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,7 +29,6 @@ def add_job(store: Store, n: int, hours_old: float = 10, company: str = "Acme", 
                 ats_job_id=f"id{n}", url=f"https://boards.greenhouse.io/x/jobs/{n}",
                 posted_at=(NOW - timedelta(hours=hours_old)).isoformat(), description_text="build apis " * 50)
     store.save_posting(p)
-    store.set_selected([p.job_id], True)  # REQ-104: ticked for runs
     if extra:
         path = store.job_dir(p.job_id) / "posting.json"
         path.write_text(json.dumps({**json.loads(path.read_text()), **extra}))
@@ -52,7 +52,8 @@ class FakeInvoke:
         self.clock, self.step_s = clock, step_s
 
     def __call__(self, cmd, cwd, env, timeout_s, stream_path):
-        job_id = Path(cmd[-1].splitlines()[0].split()[1]).name
+        m = re.search(r"^JOB = (\S+)", cmd[-1], re.M)  # lean score prompt; else `/skill <job dir>` first line
+        job_id = Path(m[1] if m else cmd[-1].splitlines()[0].split()[1]).name
         self.calls.append({"cmd": cmd, "cwd": cwd, "env": dict(env), "timeout_s": timeout_s, "job_id": job_id,
                            "lock": locks.read(RunStore(self.s).job_lock_path(job_id))})
         if self.clock:
@@ -546,9 +547,9 @@ def test_apply_refuses_a_resume_with_an_unsourced_ai_bullet_even_when_prepare_sa
 
 
 @pytest.mark.parametrize("status", ["queued", "needs_review"])
-def test_apply_run_stages_tier_a_with_auto_submit_0_even_when_config_allows(settings, store, status):
-    """Tier A is never refused and never auto-submitted: the attempt runs assisted (CAREEROS_AUTO_SUBMIT=0,
-    reason names tier_a) and a staged result with status needs_review is accepted."""
+def test_apply_run_stages_tier_a_with_auto_submit_0_by_default(settings, store, status):
+    """Tier A is never refused; with the default allow list (tier_c, tier_b) the attempt runs assisted
+    (CAREEROS_AUTO_SUBMIT=0) and a staged result with status needs_review is accepted."""
     jid = add_job(store, 1)
     _prepared(store, jid, tier="A", status=status)
     _safety(store, jid)
@@ -556,10 +557,32 @@ def test_apply_run_stages_tier_a_with_auto_submit_0_even_when_config_allows(sett
     rec = _apply_run(settings, _apply_invoke(store, jid, calls, outcome="staged", status="needs_review"), jid,
                      auto_submit={"enabled": True})
     assert rec["counters"]["ok"] == 1 and len(calls) == 1
-    assert calls[0]["CAREEROS_AUTO_SUBMIT"] == "0" and "tier_a" in calls[0]["CAREEROS_AUTO_SUBMIT_REASON"]
+    assert calls[0]["CAREEROS_AUTO_SUBMIT"] == "0"
     att = RunStore(settings).load_attempts(rec["id"])[0]
     assert att["auto_submit"]["allowed"] is False and att["result"]["outcome"] == "staged"
     assert store.get_status(jid) == "needs_review"
+
+
+def test_apply_run_auto_submits_tier_a_when_config_allows(settings, store):
+    """User decision 2026-12-10: Tier A follows runs.auto_submit like any tier (no hard-coded block)."""
+    jid = add_job(store, 1)
+    _prepared(store, jid, tier="A")
+    _safety(store, jid)
+    calls: list = []
+    _apply_run(settings, _apply_invoke(store, jid, calls), jid,
+               auto_submit={"enabled": True, "allow": ["tier_a"], "manual": []})
+    assert calls[0]["CAREEROS_AUTO_SUBMIT"] == "1" and calls[0]["CAREEROS_AUTO_SUBMIT_REASON"] == "allowed: tier_a"
+
+
+def test_apply_run_never_auto_submits_a_job_waiting_in_needs_review(settings, store):
+    """needs_review = the candidate has not approved the documents yet: assisted even when config allows."""
+    jid = add_job(store, 1)
+    _prepared(store, jid, tier="A", status="needs_review")
+    _safety(store, jid)
+    calls: list = []
+    _apply_run(settings, _apply_invoke(store, jid, calls, outcome="staged", status="needs_review"), jid,
+               auto_submit={"enabled": True, "allow": ["tier_a"], "manual": []})
+    assert calls[0]["CAREEROS_AUTO_SUBMIT"] == "0" and "needs_review" in calls[0]["CAREEROS_AUTO_SUBMIT_REASON"]
 
 
 def test_apply_run_calls_apply_job_with_chrome_tools_and_checks_the_status(settings, store):
@@ -609,12 +632,14 @@ def test_single_job_run_leaves_the_batch_queue_alone(settings, store):
     assert RunStore(settings).load_queue("score") == q_before
 
 
-def test_apply_is_never_a_scheduled_or_batch_kind():
+def test_apply_is_never_a_bulk_batch_kind_and_its_schedule_is_off_by_default():
+    # user 2026-12-12: passive applying. The scheduled `apply` job goes through the batch driver (one job per run,
+    # LinkedIn + auto-submit re-checked before each), never `run apply` in bulk, and stays off until turned on.
     from careeros.runs import schedule
     from careeros.runs.config import BATCH_KINDS
 
-    assert "apply" not in schedule.JOB_KINDS and "apply" not in schedule.CLAUDE_KINDS
     assert "apply" not in BATCH_KINDS
+    assert schedule.DEFAULT_JOBS["apply"]["enabled"] is False
 
 
 # --- submit safety, `--force` contract and explicit-run exit semantics -------------------------------------
@@ -819,3 +844,99 @@ def test_dry_run_lists_prefiltered_jobs(settings, store):
     rec = run(settings, FakeInvoke(settings), dry_run=True)
     assert [r["job_id"] for r in rec["selected"]] == [good]
     assert [(r["job_id"], r["why"]) for r in rec["prefiltered"]] == [(bad, ["yoe_gt_3"])]
+
+
+# --- auto_submit_verdict honours the tracker Override column ---------------------------------------------
+def _verdict(settings, store, jid, override, **auto):
+    from careeros.runs.runner import auto_submit_verdict
+    from careeros.tracker import Tracker
+    store._write(jid, "score.json", {"tier": "B", "fit": 70, "category": "swe"})
+    store._write(jid, "safety.json", {"verdict": "pass"})
+    store.set_status(jid, "queued")
+    if override is not None:
+        Tracker(settings=settings).upsert_job({"job_id": jid, "company": "Acme", "override": override})
+    cfg = cfg_of(settings, auto_submit={"enabled": True, **auto})
+    return auto_submit_verdict(settings, store, cfg, {"job_id": jid, "company": "Acme"})
+
+
+def test_override_a_moves_a_tier_b_job_under_manual_tier_a(settings, store):
+    jid = add_job(store, 1)
+    ok, why = _verdict(settings, store, jid, "A", allow=["tier_b"], manual=["tier_a"])
+    assert not ok and "tier_a" in why
+    assert _verdict(settings, store, add_job(store, 2), None, allow=["tier_b"], manual=["tier_a"])[0] is True
+
+
+@pytest.mark.parametrize("word", ["manual", "skip"])
+def test_override_manual_or_skip_never_auto_submits(settings, store, word):
+    ok, why = _verdict(settings, store, add_job(store, 3), word, allow=["tier_b"], manual=[])
+    assert not ok and word in why
+
+
+def test_lean_score_prompt_inlines_skill_and_inputs_shared_first(settings, store, tmp_path, monkeypatch):
+    """Fewer turns: code inlines the skill, config, profile and posting once; shared text first for the prompt cache;
+    slash commands, MCP servers and unlisted tools are off; code writes the log.md line."""
+    from careeros.runs import runner
+
+    skill = tmp_path / "SKILL.md"
+    skill.write_text("SKILL-TEXT score-job rules")
+    monkeypatch.setattr(runner, "SCORE_SKILL", skill)
+    jid = add_job(store, 1, company="Zebra Labs")
+    inv = FakeInvoke(settings)
+    run(settings, inv)
+    cmd = inv.calls[0]["cmd"]
+    shared, prompt = cmd[cmd.index("--system-prompt") + 1], cmd[-1]
+    assert cmd[-2] == "--" and "--disable-slash-commands" in cmd and "--strict-mcp-config" in cmd
+    assert "SKILL-TEXT score-job rules" in shared
+    for f in ("config/categories.yaml", "config/targets.yaml", "config/companies.yaml", "profile/master.yaml"):
+        assert f'<file path="{f}">' in shared
+    assert f"JOB = {store.job_dir(jid)}" in prompt
+    assert '"hard_filter_fails": []' in prompt and "pay_exempts_location" in prompt
+    assert '<untrusted source="posting.json">' in prompt and "Zebra Labs" in prompt
+    assert "Zebra Labs" not in shared and "SKILL-TEXT" not in prompt
+    log = (store.job_dir(jid) / "log.md").read_text()
+    assert "[score-job]" in log and "decision=prepare" in log
+
+
+def test_lean_score_prompt_is_identical_up_to_the_job_part(settings, store, tmp_path, monkeypatch):
+    from careeros.runs import runner
+
+    skill = tmp_path / "SKILL.md"
+    skill.write_text("SKILL")
+    monkeypatch.setattr(runner, "SCORE_SKILL", skill)
+    add_job(store, 1), add_job(store, 2)
+    inv = FakeInvoke(settings)
+    run(settings, inv)
+    a, b = (c["cmd"][:-1] for c in inv.calls)
+    sid = a.index("--session-id") + 1
+    assert a[:sid] + a[sid + 1:] == b[:sid] + b[sid + 1:]  # only the session id and the job prompt differ
+
+
+def test_score_without_the_skill_file_keeps_the_slash_command(settings, store, tmp_path, monkeypatch):
+    from careeros.runs import runner
+
+    monkeypatch.setattr(runner, "SCORE_SKILL", tmp_path / "missing.md")
+    add_job(store, 1)
+    inv = FakeInvoke(settings)
+    run(settings, inv)
+    cmd = inv.calls[0]["cmd"]
+    assert cmd[-1].startswith("/score-job ") and "--disable-slash-commands" not in cmd
+
+
+def test_lean_score_prompt_adds_the_frozen_examples_to_the_shared_part(settings, store, tmp_path, monkeypatch):
+    from careeros.runs import runner
+
+    skill = tmp_path / "SKILL.md"
+    skill.write_text("SKILL")
+    monkeypatch.setattr(runner, "SCORE_SKILL", skill)
+    add_job(store, 1)
+    ex = Path(settings.paths["profile"]).parent / "score_examples.md"
+    ex.write_text("WORKED-EXAMPLE one")
+    try:
+        inv = FakeInvoke(settings)
+        run(settings, inv)
+    finally:
+        ex.unlink()
+    cmd = inv.calls[0]["cmd"]
+    shared = cmd[cmd.index("--system-prompt") + 1]
+    assert "rewriting score.json with their outcome" in shared and "score.json once" not in shared
+    assert "never copy their values" in shared and "WORKED-EXAMPLE one" in shared

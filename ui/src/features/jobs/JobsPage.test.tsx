@@ -62,7 +62,7 @@ describe("Jobs screen", () => {
     setup();
     const table = await screen.findByRole("table");
     const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent?.replace(/,.*$/, ""));
-    expect(headers).toEqual(["Select all shown jobs", "Company", "Pipeline", "Role", "Location", "Tier", "Fit", "Status", "Category", "Safety",
+    expect(headers).toEqual(["Select all shown jobs", "Company", "Role", "Location", "Tier", "Fit", "Status", "Category", "Safety",
       "QA", "QA passed", "ATS", "Posted", "Found", "Applied", "Closes", "Next action"]);
     const nw = within(table).getByRole("rowheader", { name: "Northwind Labs" }).closest("tr")!;
     expect(within(nw).getByRole("cell", { name: "Software Engineer" })).toBeInTheDocument();
@@ -100,17 +100,16 @@ describe("Jobs screen", () => {
     const { api, router } = setup();
     const user = userEvent.setup();
     const active = await screen.findByRole("tab", { name: "Recommended (59)" });
-    expect(screen.getByRole("tab", { name: "Saved (3)" })).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("tab", { name: "Applied (41)" })).toHaveAttribute("tabindex", "-1");
     active.focus();
     await user.keyboard("{ArrowRight}");
     expect(screen.getByRole("tab", { name: "In progress (2)" })).toHaveFocus();
     await user.keyboard("{ArrowRight}");
-    await user.keyboard("{ArrowRight}");
-    const review = screen.getByRole("tab", { name: "Saved (3)" });
+    const review = screen.getByRole("tab", { name: "Applied (41)" });
     expect(review).toHaveFocus();
     expect(review).toHaveAttribute("aria-selected", "true");
-    expect(router.state.location.search).toBe("?tab=saved");
-    await waitFor(() => expect(api.callsTo("GET /api/jobs").some((c) => c.search.get("tab") === "saved")).toBe(true));
+    expect(router.state.location.search).toBe("?tab=applied");
+    await waitFor(() => expect(api.callsTo("GET /api/jobs").some((c) => c.search.get("tab") === "applied")).toBe(true));
   });
 
   it("clicking a sortable header sorts, sets aria-sort and updates the caption and URL", async () => {
@@ -130,13 +129,13 @@ describe("Jobs screen", () => {
   });
 
   it("reads tab, search, sort and hidden columns from the URL", async () => {
-    const { api } = setup("/jobs?tab=saved&q=globex&sort=-found_at&cols=ats,qa");
+    const { api } = setup("/jobs?tab=applied&q=globex&sort=-found_at&cols=ats,qa");
     const table = await screen.findByRole("table", { name: "Tracked jobs, sorted by found date, newest first" });
     expect(within(table).queryByRole("columnheader", { name: "ATS" })).not.toBeInTheDocument();
     expect(within(table).queryByRole("columnheader", { name: "QA" })).not.toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Search jobs" })).toHaveValue("globex");
     const req = api.callsTo("GET /api/jobs")[0]!;
-    expect(req.search.get("tab")).toBe("saved");
+    expect(req.search.get("tab")).toBe("applied");
     expect(req.search.get("q")).toBe("globex");
     expect(api.callsTo("GET /api/jobs/tabs")[0]!.search.get("q")).toBe("globex");
   });
@@ -184,28 +183,13 @@ describe("Jobs screen", () => {
     expect(screen.getByRole("button", { name: "Columns" })).toHaveFocus();
   });
 
-  it("bulk Untick POSTs the selected ids and confirms with a toast; errors toast too", async () => {
-    let fail = false;
-    const { api } = setup("/jobs", {
-      "POST /api/jobs/select": () => (fail ? { status: 404, body: { detail: "unknown job ids: nw01" } } : { ids: [], selected: false }),
-    });
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("checkbox", { name: "Select Northwind Labs" }));
-    await user.click(screen.getByRole("button", { name: "Untick" }));
-    expect(await screen.findByText("Unticked 1 for pipeline")).toBeInTheDocument();
-    expect(api.callsTo("POST /api/jobs/select")[0]!.body).toEqual({ ids: ["nw01"], selected: false });
-    fail = true;
-    await user.click(screen.getByRole("button", { name: "Tick for pipeline" }));
-    expect(await screen.findByText(/unknown job ids: nw01/)).toBeInTheDocument();
-  });
-
   it("selects rows, announces the count, selects all shown and clears", async () => {
-    const { router } = setup("/jobs?tab=saved");
+    const { router } = setup("/jobs?tab=applied");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("checkbox", { name: "Select Northwind Labs" }));
     const live = screen.getByText("1 selected").closest("[role=status]")!;
     expect(live).toHaveAttribute("aria-live", "polite");
-    expect(router.state.location.search).toBe("?tab=saved&sel=nw01");
+    expect(router.state.location.search).toBe("?tab=applied&sel=nw01");
     expect(screen.getByRole("button", { name: "Export 1 to xlsx" })).toBeInTheDocument();
     await screen.findByRole("rowheader", { name: "Initech" });
     const all = screen.getByRole("checkbox", { name: "Select all shown jobs" });
@@ -233,7 +217,7 @@ describe("Jobs screen", () => {
     expect(req.headers["x-careeros"]).toBe("1");
     expect(req.body).toEqual({
       job_ids: ["nw01"],
-      columns: ["job_id", "company", "selected", "title", "location", "tier", "fit", "status", "category", "safety", "qa_score", "qa_passed",
+      columns: ["job_id", "company", "title", "location", "tier", "fit", "status", "category", "safety", "qa_score", "qa_passed",
         "posted_at", "found_at", "applied_at", "closes_at", "next_action"],
     });
     expect(click).toHaveBeenCalled();
@@ -402,7 +386,7 @@ describe("Jobs screen", () => {
   });
 
   it("has no axe violations", { timeout: 20_000 }, async () => {
-    const { container } = setup("/jobs?tab=saved&sel=nw01");
+    const { container } = setup("/jobs?tab=applied&sel=nw01");
     await screen.findByRole("table");
     await screen.findByRole("tab", { name: "Recommended (59)" });
     await act(async () => undefined);

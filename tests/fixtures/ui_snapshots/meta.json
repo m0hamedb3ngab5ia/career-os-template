@@ -19,6 +19,7 @@
     "ghost_job",
     "injection_suspected",
     "referral",
+    "referral_ready",
     "follow_up",
     "bottleneck",
     "other"

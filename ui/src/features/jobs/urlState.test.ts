@@ -44,9 +44,9 @@ describe("Jobs URL state", () => {
   });
 
   it("reads tab, q, sort, hidden columns and selection; ignores junk", () => {
-    const v = readView(new URLSearchParams("tab=saved&view=table&q=data&loc=remote&sort=company&cols=ats,qa,bogus&sel=a1,b2"));
+    const v = readView(new URLSearchParams("tab=inprogress&view=table&q=data&loc=remote&sort=company&cols=ats,qa,bogus&sel=a1,b2"));
     expect(v).toEqual({
-      tab: "saved",
+      tab: "inprogress",
       view: "table", stage: "",
       q: "data",
       location: "remote",
@@ -58,11 +58,12 @@ describe("Jobs URL state", () => {
     });
     expect(readView(new URLSearchParams("sort=-location")).sort).toBe("-location");
     expect(readView(new URLSearchParams("tab=nope&sort=drop_table")).tab).toBe("recommended");
+    expect(readView(new URLSearchParams("tab=saved")).tab).toBe("recommended"); // retired tab, old links still open
     expect(readView(new URLSearchParams("sort=drop_table")).sort).toBe(DEFAULT_SORT);
   });
 
   it("writes only non-default values, keeping unrelated params", () => {
-    const p = writeView(new URLSearchParams("x=1&tab=saved"), { tab: "recommended", q: "globex", sort: "-fit" });
+    const p = writeView(new URLSearchParams("x=1&tab=inprogress"), { tab: "recommended", q: "globex", sort: "-fit" });
     expect(p.toString()).toBe("x=1&q=globex");
     expect(writeView(new URLSearchParams(), { location: " Remote " }).toString()).toBe("loc=Remote");
     expect(writeView(new URLSearchParams(), { hidden: ["ats"], selected: ["a1", "b2"] }).toString()).toBe(
@@ -72,9 +73,9 @@ describe("Jobs URL state", () => {
 
   it("view: URL wins, then the remembered one, then List; Board only on Applied", () => {
     expect(readView(new URLSearchParams("view=grid")).view).toBe("");
-    expect(effectiveView("", undefined, "saved")).toBe("list");
-    expect(effectiveView("", "table", "saved")).toBe("table");
-    expect(effectiveView("list", "table", "saved")).toBe("list");
+    expect(effectiveView("", undefined, "inprogress")).toBe("list");
+    expect(effectiveView("", "table", "inprogress")).toBe("table");
+    expect(effectiveView("list", "table", "inprogress")).toBe("list");
     expect(effectiveView("board", undefined, "applied")).toBe("board");
     expect(effectiveView("board", undefined, "recommended")).toBe("list");
     expect(writeView(new URLSearchParams(), { view: "table" }).toString()).toBe("view=table");
@@ -98,9 +99,9 @@ describe("Jobs URL state", () => {
 describe("stage param", () => {
   it("reads ?stage= on Applied only and drops it with the tab", () => {
     expect(readView(new URLSearchParams("tab=applied&stage=closed")).stage).toBe("closed");
-    expect(readView(new URLSearchParams("tab=saved&stage=closed")).stage).toBe("");
+    expect(readView(new URLSearchParams("tab=inprogress&stage=closed")).stage).toBe("");
     expect(readView(new URLSearchParams("tab=applied&stage=bogus")).stage).toBe("");
-    const p = writeView(new URLSearchParams("tab=applied&stage=offer"), { tab: "saved" });
+    const p = writeView(new URLSearchParams("tab=applied&stage=offer"), { tab: "inprogress" });
     expect(p.has("stage")).toBe(false);
   });
 

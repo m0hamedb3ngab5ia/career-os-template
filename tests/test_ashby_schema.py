@@ -118,3 +118,31 @@ def test_fill_one_eeo_checks_the_matching_radio():
            "eeo": {"race_ethnicity": {"answer": "White", "match_not": ["Hispanic"]}}}
     assert ashby_fill.fill_one(root, row)
     w.get_by_label.assert_called_with("White (Not Hispanic or Latino)", exact=True)
+
+
+def test_free_text_start_answer_becomes_a_date_for_a_date_field(tmp_path):
+    """A date picker rejects "Flexible; 2-week notice" and stays empty: plan the notice as a real start date."""
+    from datetime import date, datetime, timedelta
+    answers = tmp_path / "standard_answers.yaml"
+    answers.write_text(yaml.safe_dump({"answers": [{"key": "start_date", "match": ["can you start"],
+                                                    "answer": "Flexible; standard 2-week notice from current role."}]}))
+    files = {"resume": "/tmp/r.pdf", "cover_letter": None}
+    f = _by_id(build_plan(normalize(DATA), profile=PROFILE, answers_path=answers, company="Acme",
+                          files=files)["fields"])[P + "4"]
+    picked = datetime.strptime(f["value"], "%m/%d/%Y").date()
+    assert f["source"] == "standard:start_date" and not f["needs_review"]
+    assert picked.weekday() == 0 and date.today() + timedelta(days=14) <= picked < date.today() + timedelta(days=21)
+
+
+@pytest.mark.parametrize(("text", "want"), [
+    ("Flexible; standard 2-week notice from current role.", "12/28/2026"),  # Thu + 14 d = Thu -> next Monday
+    ("Two weeks' notice", "12/28/2026"),
+    ("2027-01-04", "01/04/2027"),
+    ("01/04/2027", "01/04/2027"),
+    ("Flexible", None),  # no date in it: the user answers
+])
+def test_as_date(text, want):
+    from datetime import date
+
+    from careeros.apply.gh_schema import as_date
+    assert as_date(text, today=date(2026, 12, 10)) == want

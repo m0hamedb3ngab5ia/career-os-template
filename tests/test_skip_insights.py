@@ -78,3 +78,33 @@ def test_cli_prints_scorer_misses(settings, monkeypatch, capsys, as_json):
         assert json.loads(out)["skips"]["skills"]["scorer_misses"] == [{"skill": "Linux", "count": 1}]
     else:
         assert "scorer misses" in out and "Linux 1" in out
+
+
+# --- questions that unlock many résumés (`careeros resume questions`) -------------------------------
+
+def test_unlock_questions_rank_by_jobs_merge_case_and_drop_evidenced():
+    from careeros.runs.skip_insights import unlock_questions
+
+    jobs = [_s(80, "prepare", missing=["dbt", "Go"]), _s(75, "prepare", missing=["DBT", "Linux"]),
+            _s(55, missing=["dbt", "Rust"]), _s(20, missing=["Rust"]), _s(90, "prepare", missing=["dbt", "dbt"])]
+    out = unlock_questions(jobs, 60, lambda sk: {k: "x" for k in sk if k == "Linux"})
+    assert [q["skill"] for q in out] == ["dbt", "Go", "Rust"]  # Linux evidenced; Rust at fit 20 is no near miss
+    assert out[0] == {"skill": "dbt", "prepared": 3, "near_miss": 1, "jobs": 4,
+                      "question": "Have you used dbt at work or in a project? 4 postings ask for it "
+                                  "(1 skipped just under the fit bar)."}
+    assert out[1]["question"] == "Have you used Go at work or in a project? 1 posting asks for it."
+    assert unlock_questions(jobs, 60, _none, top=1)[0]["skill"] == "dbt"
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_cli_resume_questions(settings, monkeypatch, capsys, as_json):
+    _seed(settings)
+    (settings.paths["jobs_dir"] / "j3").mkdir()
+    (settings.paths["jobs_dir"] / "j3" / "score.json").write_text(json.dumps(_s(80, "prepare", missing=["Go"])))
+    monkeypatch.setattr(cli, "_settings", lambda a: settings)
+    assert cli.main(["resume", "questions"] + (["--json"] if as_json else [])) == 0
+    out = capsys.readouterr().out
+    if as_json:
+        assert [q["skill"] for q in json.loads(out)["questions"]] == ["Go"]
+    else:
+        assert "1. Have you used Go at work or in a project? 2 postings ask for it" in out and "Linux" not in out

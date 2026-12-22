@@ -146,6 +146,6 @@ def test_legacy_pipeline_columns_load_and_warn(names, caplog):
 
 
 def test_every_ui_key_is_documented_in_ui_md():
-    doc = (Path(__file__).parents[1] / "docs" / "UI.md").read_text()
+    doc = (Path(__file__).parents[1] / "docs" / "_archive" / "UI.md").read_text()
     missing = [k for k in UI_KEYS if k not in doc]
-    assert not missing, f"docs/UI.md is missing pipeline.yaml: ui keys: {missing}"
+    assert not missing, f"docs/_archive/UI.md is missing pipeline.yaml: ui keys: {missing}"

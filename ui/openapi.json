@@ -2285,17 +2285,6 @@
             ],
             "title": "Safety"
           },
-          "selected": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Selected"
-          },
           "status": {
             "anyOf": [
               {
@@ -2374,7 +2363,6 @@
           "applied_at",
           "updated_at",
           "closes_at",
-          "selected",
           "injection",
           "prescore",
           "posted_at",
@@ -2554,17 +2542,6 @@
             ],
             "title": "Safety"
           },
-          "selected": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Selected"
-          },
           "status": {
             "anyOf": [
               {
@@ -2639,7 +2616,6 @@
           "applied_at",
           "updated_at",
           "closes_at",
-          "selected",
           "injection",
           "prescore",
           "posted_at"
@@ -4820,29 +4796,6 @@
         "title": "Season",
         "type": "object"
       },
-      "SelectBody": {
-        "properties": {
-          "ids": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 5000,
-            "minItems": 1,
-            "title": "Ids",
-            "type": "array"
-          },
-          "selected": {
-            "title": "Selected",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ids",
-          "selected"
-        ],
-        "title": "SelectBody",
-        "type": "object"
-      },
       "SettingGroup": {
         "properties": {
           "rows": {
@@ -6622,7 +6575,7 @@
     },
     "/api/jobs/score": {
       "post": {
-        "description": "REQ-137 Score now: one score run over exactly these jobs; never ticks them. Unknown id -> 404, nothing started.",
+        "description": "REQ-137 Score now: one score run over exactly these jobs. Unknown id -> 404, nothing started.",
         "operationId": "score_jobs_api_jobs_score_post",
         "requestBody": {
           "content": {
@@ -6657,50 +6610,6 @@
           }
         },
         "summary": "Score Jobs",
-        "tags": [
-          "jobs"
-        ]
-      }
-    },
-    "/api/jobs/select": {
-      "post": {
-        "description": "REQ-104: tick/untick jobs for prepare/apply runs (flags.json `selected`). Any unknown id -> 404, none set.",
-        "operationId": "select_jobs_api_jobs_select_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SelectBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Select Jobs Api Jobs Select Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Select Jobs",
         "tags": [
           "jobs"
         ]
@@ -7296,7 +7205,7 @@
     },
     "/api/jobs/{job_id}/check/tailor": {
       "post": {
-        "description": "\"Prepare application\" (REQ-114): the one `run prepare --job` per check (ticks the job, REQ-104); below\nthreshold it tailors from master (REQ-116). 409 otherwise. \"Cancel\" needs no call: the job stays unticked.",
+        "description": "\"Prepare application\" (REQ-114): the one `run prepare --job` per check; below threshold it\ntailors from master (REQ-116). 409 otherwise.",
         "operationId": "check_tailor_api_jobs__job_id__check_tailor_post",
         "parameters": [
           {
@@ -7651,7 +7560,7 @@
         ]
       },
       "post": {
-        "description": "Run the job's next stage as a detached `careeros run <kind> --job <id>`; approve_continue first moves\nneeds_review -> queued. 409 when a run is active or paused, or the job is not runnable (Tier A never applies).",
+        "description": "Run the job's next stage as a detached `careeros run <kind> --job <id>`; approve_continue first moves\nneeds_review -> queued. 409 when a run is active or paused, or the job is not runnable.",
         "operationId": "start_job_pipeline_api_jobs__job_id__pipeline_post",
         "parameters": [
           {

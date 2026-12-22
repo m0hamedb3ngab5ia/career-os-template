@@ -174,7 +174,9 @@ def _match_entry(question_text: str, standard_answers_yaml: str | Path,
                     return entry
             except re.error:
                 continue
-    for entry in entries:
+    # Sponsorship wins over work authorization when one label has both ("Work authorization: do you require
+    # sponsorship?"); sorted() is stable, so file order still decides everything else.
+    for entry in sorted(entries, key=lambda e: e.get("key") != "sponsorship"):
         for pat in entry.get("match") or []:
             try:
                 m = re.search(pat, t, re.I)
@@ -251,6 +253,20 @@ def _label_matches(option: str, wanted: str) -> Literal["exact", "prefix", "subs
     if m is None:
         return None
     return "prefix" if m.start() == 0 else "substring"
+
+
+def eeo_field_for_label(label: str) -> str | None:
+    """The `eeo:` key a form label asks for ("Race" -> race_ethnicity), or None. Custom questions ("What is your
+    gender?") and bare labels (Lever's "Race") map the same way as compliance blocks."""
+    t = _norm(label).lower()
+    if not _EEO_RE.search(t):
+        return None
+    for key, rx in (("race_ethnicity", r"\brace\b"), ("hispanic_latino", r"hispanic|latin[oax]"),
+                    ("race_ethnicity", r"ethnic"), ("gender", r"\bgender\b"), ("veteran", r"veteran|military"),
+                    ("disability", r"disabilit")):
+        if re.search(rx, t):
+            return key
+    return None
 
 
 def select_eeo_option(field: str, options: list[str], eeo: dict[str, Any]) -> str | None:

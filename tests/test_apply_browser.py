@@ -60,12 +60,10 @@ def test_record_round_trip(tmp_path):
 
 def test_ensure_launches_detached_only_when_nothing_answers(tmp_path):
     launched: list[dict] = []
-    opened: list[str] = []
-    browser.ensure(CDP, tmp_path, "chrome", get=fake([]), popen=lambda *a, **k: launched.append(k), put=opened.append)
-    assert launched == [] and opened == [f"{CDP}/json/new?about:blank"]  # alive, no window (last tab closed)
-    browser.ensure(CDP, tmp_path, "chrome", get=fake([{"id": "T", "type": "page"}]), popen=launched.append,
-                   put=opened.append)
-    assert launched == [] and len(opened) == 1
+    browser.ensure(CDP, tmp_path, "chrome", get=fake([]), popen=lambda *a, **k: launched.append(k))
+    assert launched == []  # alive with no window is fine: background_page opens one without focus
+    browser.ensure(CDP, tmp_path, "chrome", get=fake([{"id": "T", "type": "page"}]), popen=launched.append)
+    assert launched == []
     state = {"up": False}
 
     def get(url):
@@ -79,6 +77,43 @@ def test_ensure_launches_detached_only_when_nothing_answers(tmp_path):
 
     browser.ensure(CDP, tmp_path, "chrome", get=get, popen=popen)
     assert launched[0]["start_new_session"] is True and "--remote-debugging-port=9223" in launched[0]["argv"]
+    # macOS: Chromium activates itself (steals the user's focus) when it opens its startup window
+    assert "--no-startup-window" in launched[0]["argv"]
+
+
+class _Ctx:
+    def __init__(self, pages):
+        self.pages = pages
+
+    def expect_page(self):
+        ctx = self
+
+        class _Info:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self.value = "PAGE"
+                ctx.pages.append(self.value)
+
+        return _Info()
+
+
+class _Browser:
+    def __init__(self):
+        self.sent: list[tuple] = []
+
+    def new_browser_cdp_session(self):
+        return types.SimpleNamespace(send=lambda m, p=None: self.sent.append((m, p)) or {"targetId": "T"},
+                                     detach=lambda: self.sent.append(("detach", None)))
+
+
+@pytest.mark.parametrize("pages,new_window", [([], True), (["open"], False)])
+def test_background_page_never_raises_the_window(pages, new_window):
+    b = _Browser()
+    assert browser.background_page(b, _Ctx(list(pages))) == "PAGE"
+    assert b.sent == [("Target.createTarget", {"url": "about:blank", "background": True, "newWindow": new_window}),
+                      ("detach", None)]
 
 
 def test_ensure_times_out(tmp_path):

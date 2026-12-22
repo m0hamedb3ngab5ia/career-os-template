@@ -15,6 +15,12 @@ def _reason(s: dict[str, Any]) -> str:
     return fails[0] if fails else str(s.get("skip_reason") or "unknown")
 
 
+def _near_miss(s: dict[str, Any], min_fit: float) -> bool:
+    """Skipped only for fit, and within NEAR_MISS points under the prepare threshold."""
+    return (s.get("decision") == "skip" and s.get("skip_reason") == "below_min_fit" and s.get("fit") is not None
+            and min_fit - NEAR_MISS <= s["fit"] < min_fit)
+
+
 def skip_insights(scores: list[dict[str, Any]], min_fit: float, credit: Callable[[list[str]], dict[str, str]],
                   top: int = 8) -> dict[str, Any]:
     """`credit(skills)` returns the skills master.yaml already evidences (synonyms/implications)."""
@@ -22,7 +28,7 @@ def skip_insights(scores: list[dict[str, Any]], min_fit: float, credit: Callable
     reasons = Counter(_reason(s) for s in skipped)
     near, tot, miss = Counter(), Counter(), Counter()
     for s in skipped:
-        if s.get("skip_reason") != "below_min_fit" or s.get("fit") is None or not (min_fit - NEAR_MISS <= s["fit"] < min_fit):
+        if not _near_miss(s, min_fit):
             continue
         sk = list(set(s.get("missing_skills") or []))
         done = credit(sk)
@@ -42,6 +48,29 @@ def skip_insights(scores: list[dict[str, Any]], min_fit: float, credit: Callable
             "skills": {"learnable": [{"skill": k, "near_miss": near[k]} for k in learnable],
                        "scorer_misses": [{"skill": k, "count": n} for k, n in miss.most_common(top)]},
             "flex": flex}
+
+
+def unlock_questions(scores: list[dict[str, Any]], min_fit: float, credit: Callable[[list[str]], dict[str, str]],
+                     top: int = 10) -> list[dict[str, Any]]:
+    """Posting must-haves the profile does not evidence, ranked by how many prepared and near-miss jobs ask for them.
+    Each becomes a question only the candidate can answer; nothing is claimed until they add a true bullet."""
+    prepared, near, spell = Counter(), Counter(), {}
+    for s in scores:
+        bucket = prepared if s.get("decision") == "prepare" else near if _near_miss(s, min_fit) else None
+        if bucket is None:
+            continue
+        for key, k in {str(x).strip().casefold(): str(x).strip() for x in s.get("missing_skills") or [] if str(x).strip()}.items():
+            spell.setdefault(key, k)  # first spelling seen ("Data Modeling" and "Data modeling" are one skill)
+            bucket[key] += 1
+    done = {k.casefold() for k in credit(list(spell.values()))}
+    keys = sorted((k for k in spell if k not in done), key=lambda k: (-(prepared[k] + near[k]), -prepared[k], k))[:top]
+    out = []
+    for k in keys:
+        n, m = prepared[k] + near[k], near[k]
+        q = f"Have you used {spell[k]} at work or in a project? {n} posting{'s ask' if n != 1 else ' asks'} for it"
+        out.append({"skill": spell[k], "prepared": prepared[k], "near_miss": m, "jobs": n,
+                    "question": q + (f" ({m} skipped just under the fit bar)." if m else ".")})
+    return out
 
 
 def load_scores(jobs_dir: Path) -> list[dict[str, Any]]:

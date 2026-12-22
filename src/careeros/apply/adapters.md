@@ -43,6 +43,7 @@ Global rules, every ATS:
 | `*.smartrecruiters.com`, `jobs.smartrecruiters.com` | smartrecruiters | assisted |
 | `*.jobvite.com` | jobvite | assisted |
 | `*.successfactors.com`, `*.sapsf.com` | successfactors | assisted |
+| `careers.jobscore.com/careers/<co>/jobs/<slug>` | jobscore | assisted (opens an AGREE page first: SKILL.md 2b) |
 | anything else | custom | assisted |
 
 Also check `posting.json: ats` (scout already knows). If URL and posting disagree, trust the URL after
@@ -74,7 +75,8 @@ Treat as `bot_detection` (config `safety.pause_on: captcha | bot_detection_suspe
 - `captcha` true, or any iframe src containing `recaptcha`, `hcaptcha`, `turnstile`, `challenges.cloudflare.com`, `arkoselabs`, `funcaptcha`, `perimeterx`, `px-cloud`, `datadome`.
 - Page text or title matches (case-insensitive): `verify you are human`, `checking your browser`,
   `just a moment`, `attention required`, `access denied`, `unusual traffic`, `are you a robot`,
-  `security check`, `press and hold`, `enable javascript and cookies to continue`, `ray id`.
+  `security check`, `press and hold`, `enable javascript and cookies to continue`, `ray id`,
+  `error verifying your application` (Lever's hCaptcha rejecting the submit; `session.bot_text_type` checks these).
 - URL changed to a domain other than the ATS or company domain (an "unusual redirect"), or to a
   path containing `/challenge`, `/cdn-cgi/`, `/blocked`, `/captcha`.
 - Submit click produced no navigation, no confirmation text, and no visible validation error
@@ -198,7 +200,8 @@ Flow:
    is in `.application-label`. Same matching rules as Greenhouse step 7. Dropdowns are native
    `select`; checkboxes are `input[type=checkbox]` groups (pick by option label).
 6. EEO: `.application-additional` section (`eeo[gender]`, `eeo[race]`, `eeo[veteran]`,
-   `eeo[disability]` selects). Fill via `select_eeo_option` from `standard_answers.yaml: eeo` only.
+   `eeo[disability]` selects; optional, and the label may be just "Race"). Fill via `select_eeo_option` from
+   `standard_answers.yaml: eeo` only; `s.check_complete` flags any you left empty while an option fits.
 7. Consent: `input[name="consent[marketing]"]` leave unchecked; a required GDPR/privacy consent
    checkbox is fine to check (it is disclosure, not a claim).
 8. Pre-submit self-check, screenshot.

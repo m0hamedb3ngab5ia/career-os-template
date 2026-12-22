@@ -26,17 +26,17 @@ def _get(url: str) -> Any:
         return json.loads(r.read() or b"null")
 
 
-def _put(url: str) -> Any:
-    with urllib.request.urlopen(urllib.request.Request(url, method="PUT"), timeout=5) as r:  # noqa: S310 (local CDP)
-        return json.loads(r.read() or b"null")
-
-
 class NotConnected(RuntimeError):
     """Your own Chrome (paths.apply_cdp) doesn't answer: connect it, then retry. The recorded tab is kept."""
 
 
 def cdp_url(settings: Any) -> str:
     return str((getattr(settings, "paths", None) or {}).get("apply_cdp") or DEFAULT_CDP)
+
+
+def profile_dir(settings: Any) -> Path:
+    """The dedicated apply-browser profile (`paths.browser_profile`); it keeps sign-ins across restarts."""
+    return Path((getattr(settings, "paths", None) or {}).get("browser_profile") or "~/.careeros/chrome-apply").expanduser()
 
 
 def tabs(cdp: str, get: Callable[[str], Any] | None = None) -> list[dict[str, Any]] | None:
@@ -155,22 +155,30 @@ def _tab_cmd(verb: str, job_dir: str | Path, cdp: str, get: Callable[[str], Any]
 
 
 def ensure(cdp: str, profile_dir: str | Path, executable: str, get: Callable[[str], Any] | None = None,
-           popen: Callable[..., Any] = subprocess.Popen, wait_s: float = 15.0,
-           put: Callable[[str], Any] | None = None) -> None:
-    """Start the apply browser detached (own session: survives the app and its rebuilds) unless one answers."""
-    open_tabs = tabs(cdp, get)
-    if open_tabs == []:
-        # macOS keeps Chromium alive after its last tab closes; CDP attach fails without a window, so open one.
-        (put or _put)(f"{cdp}/json/new?about:blank")
-    if open_tabs is not None:
+           popen: Callable[..., Any] = subprocess.Popen, wait_s: float = 15.0) -> None:
+    """Start the apply browser detached (own session: survives the app and its rebuilds) unless one answers.
+    It starts with no window: on macOS Chromium activates itself (takes the user's focus) when it opens its startup
+    window, even under `open -g`; background_page opens the first window behind the user's apps instead."""
+    if tabs(cdp, get) is not None:
         return
     port = cdp.rsplit(":", 1)[-1].strip("/")
     popen([executable, f"--remote-debugging-port={port}", f"--user-data-dir={profile_dir}", "--no-first-run",
-           "--no-default-browser-check"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-          stderr=subprocess.DEVNULL, start_new_session=True)
+           "--no-default-browser-check", "--no-startup-window"], stdin=subprocess.DEVNULL,
+          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     end = time.monotonic() + wait_s
     while time.monotonic() < end:
         if tabs(cdp, get) is not None:
             return
         time.sleep(0.25)
     raise RuntimeError(f"apply browser did not start on {cdp}")
+
+
+def background_page(b: Any, ctx: Any) -> Any:
+    """A new tab that never raises the window or steals focus (Playwright's new_page does both): CDP
+    Target.createTarget with background, in a new background window only when none is open. Focus it on demand
+    with activate()."""
+    cdp = b.new_browser_cdp_session()
+    with ctx.expect_page() as info:
+        cdp.send("Target.createTarget", {"url": "about:blank", "background": True, "newWindow": not ctx.pages})
+    cdp.detach()
+    return info.value

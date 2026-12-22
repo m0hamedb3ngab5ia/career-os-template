@@ -107,6 +107,11 @@ def test_match_basic(answers_yaml: Path) -> None:
         "sponsorship", "No")
 
 
+def test_sponsorship_beats_work_authorization_in_one_label(answers_yaml: Path) -> None:
+    label = "Work authorization: will you now or in the future require visa sponsorship?"
+    assert match_standard_answer(label, answers_yaml) == ("sponsorship", "No")
+
+
 def test_match_is_case_insensitive_and_whitespace_tolerant(answers_yaml: Path) -> None:
     assert match_standard_answer("  LINKEDIN\n  profile URL *", answers_yaml) == (
         "linkedin", "https://linkedin.com/in/alex-example")
@@ -431,7 +436,7 @@ def test_session_save_is_atomic_and_appends_log(tmp_path: Path) -> None:
     s.finish("blocked", reason="captcha", action_item={"type": "captcha", "what": "solve captcha"})
     s.save(tmp_path)
     s.save(tmp_path)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["apply_session.json", "log.md"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["apply_session.json", "attempts.jsonl", "log.md"]
     d = json.loads((tmp_path / "apply_session.json").read_text())
     assert d["status"] == "needs_review" and d["n_steps"] == 2 and d["failed_steps"][0]["action"] == "fill"
     log = (tmp_path / "log.md").read_text().splitlines()
@@ -536,3 +541,66 @@ def test_learned_exact_question_beats_earlier_generic_entry(tmp_path: Path) -> N
     assert match_standard_answer("Which office location would you prefer?", p) == (
         "which_office_location_would_you_prefer", "New York")
     assert match_standard_answer("Current location", p) == ("address", "Springfield")
+
+
+# --- completeness: every field with a stored answer is filled (Lever 2026-12-01) ---------------
+
+LEVER_RACE = ["Hispanic or Latino", "White (Not Hispanic or Latino)", "Asian (Not Hispanic or Latino)",
+              "Two or More Races (Not Hispanic or Latino)", "Decline to self-identify"]
+
+
+@pytest.mark.parametrize("label,field", [
+    ("Race", "race_ethnicity"), ("What is your race/ethnicity?", "race_ethnicity"),
+    ("Are you Hispanic/Latino?", "hispanic_latino"), ("Gender", "gender"), ("What is your gender?", "gender"),
+    ("Veteran status", "veteran"), ("Are you a veteran?", "veteran"), ("Do you have a disability?", "disability"),
+    ("Current company", None), ("Pronouns", None)])
+def test_eeo_field_for_label(label: str, field: str | None) -> None:
+    from careeros.apply.questions import eeo_field_for_label
+    assert eeo_field_for_label(label) == field
+
+
+def test_check_complete_flags_optional_eeo_left_empty(answers_yaml: Path) -> None:
+    """Lever's Race select is optional, so a required-only check passed while a stored answer went unused."""
+    s = ApplySession.start("j", "lever", auto_submit=True)
+    fields = [{"label": "Full name", "value": "Alex", "required": True},
+              {"label": "Race", "value": "", "options": LEVER_RACE},
+              {"label": "Gender", "value": "Decline to self-identify", "options": ["Male", "Decline to self-identify"]},
+              {"label": "Pronouns", "value": ""}]  # no stored answer: may stay blank
+    assert s.check_complete(fields, answers_yaml) == ["Race"]
+    assert s.steps[-1]["action"] == "complete_check" and not s.steps[-1]["ok"]
+
+
+def test_submit_refused_after_failed_complete_check(answers_yaml: Path, tmp_path: Path) -> None:
+    s = ApplySession.start("j", "lever", auto_submit=True)
+    s.check_complete([{"label": "Race", "value": None, "options": LEVER_RACE}], answers_yaml)
+    with pytest.raises(RuntimeError, match="Race"):
+        s.mark_submit_clicked(tmp_path)
+    assert s.check_complete([{"label": "Race", "value": "Asian (Not Hispanic or Latino)", "options": LEVER_RACE}],
+                            answers_yaml) == []
+    s.mark_submit_clicked(tmp_path)  # a passing re-check unblocks
+
+
+def test_check_complete_standard_answer_counts(answers_yaml: Path) -> None:
+    s = ApplySession.start("j", "lever")
+    assert s.check_complete([{"label": "LinkedIn URL", "value": ""}], answers_yaml) == ["LinkedIn URL"]
+    assert s.check_complete([{"label": "Race", "value": "", "options": ["Other"]}], answers_yaml) == []  # no option fits
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("✱ There was an error verifying your application. Please try again.", "verify_human_text"),
+    ("Please verify you are human", "verify_human_text"),
+    ("Application submitted! Thank you for applying.", None),
+    ("Please fill out this required field", None)])
+def test_bot_text_type(text: str, kind: str | None) -> None:
+    from careeros.apply.session import bot_text_type
+    assert bot_text_type(text) == kind
+
+
+def test_check_complete_blank_stored_answer_means_leave_blank(tmp_path: Path) -> None:
+    """`answer: ""` is the shipped way to say "leave this blank" (pronouns, GPA): it must not block submit forever."""
+    p = tmp_path / "sa.yaml"
+    p.write_text('answers:\n  - key: pronouns\n    match: ["pronouns"]\n    answer: ""\n'
+                 '  - key: gpa\n    match: ["gpa"]\n    answer: ""\neeo: {}\n', encoding="utf-8")
+    s = ApplySession.start("j", "lever", auto_submit=True)
+    assert s.check_complete([{"label": "Pronouns", "value": ""}, {"label": "GPA", "value": None}], p) == []
+    s.mark_submit_clicked(tmp_path)

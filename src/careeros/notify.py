@@ -11,15 +11,15 @@ import re
 import smtplib
 import subprocess
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from typing import Any, Callable
 
+from careeros import pay
+from careeros.company_policy import SUBMITTED
 from careeros.config import Settings
 from careeros.follow_ups import APPLIED, OUTREACH, OUTREACH14, REACH, TYPE as FOLLOW, _outreach_wait
 from careeros.high_odds import REACH_FIRST, WHY
-from careeros.runs.config import ranking_or_default
-from careeros.runs.ranking import age_bucket, is_urgent
 from careeros.runs.store import RunStore
 from careeros.store import Store
 from careeros.tracker import Tracker
@@ -39,9 +39,9 @@ def config(s: Settings) -> dict[str, Any]:
             "digest": str(c.get("digest") or "daily").lower(), "weekly_day": str(c.get("weekly_day") or "mon")[:3].lower(),
             "urgent": bool(c.get("urgent", True)),
             "every_days": max(0, int(c.get("every_days") or 0)),
-            "apply_max": max(1, int(c.get("apply_max") or 10)),
             "section_max": max(1, int(c.get("section_max") or 5)),
             "deadline_days": max(0, int(c.get("deadline_days") if c.get("deadline_days") is not None else 7)),
+            "moved_forward_days": max(0, int(c.get("moved_forward_days") if c.get("moved_forward_days") is not None else 7)),
             "prompts": {**PROMPTS, **{k: str(v) for k, v in (c.get("prompts") or {}).items() if v is not None}}}
 
 
@@ -60,15 +60,27 @@ PROMPTS = {"prefix": "career-os digest:",
            "salary": "save my salary answer.",
            "profile_gap": "fill my profile gaps.",
            "referral": "draft the referral asks.",
+           "referral_ready": "my referral came through: help me submit it, then mark it applied.",
            "send_email": "show the emails to send.",
            "deadline": "help me finish this before it is due: {what}",
+           "moved": "help me prepare for the {stage} with {company} for {title} (job {job}).",
            "other": "walk me through these tasks."}
-_DONE = " Mark each of action items {items} done only once it is resolved."
+# Item ids never go in the email (user 2026-12-14: a 133-id wall): the close step names the job or the item type
+# and the `careeros action list` filter that finds them. A user template may still ask for {items}.
+_DONE_JOB = " Mark its open action items done only once each is resolved (`careeros action list --job {job}` lists them)."
+_DONE_ONE = (' Mark the open {group} action item "{what}" done only once it is resolved '
+             "(`careeros action list --type {group}` lists it).")
+_DONE_TYPE = (" Mark each open {group} action item done only once it is resolved "
+              "(`careeros action list --type {group}` lists them).")
+
+# Subject prefixes: stable so Gmail filters can label them (OS/Career, OS/Career-Telemetry).
+JOBS = "career-os \u00b7 Jobs"
+TELEMETRY = "career-os \u00b7 Telemetry"
 
 
-def _prompt(c: dict[str, Any], key: str, items: list[str] = (), **kw: Any) -> str:
+def _prompt(c: dict[str, Any], key: str, items: list[str] = (), group: str = "other", **kw: Any) -> str:
     """One pasteable line. A user template with an unknown {field} falls back to the default for that key."""
-    kw = {"items": ", ".join(items), "title": "", "company": "", "job": "", "followup": "", **kw}
+    kw = {"items": ", ".join(items), "title": "", "company": "", "job": "", "followup": "", "group": group, **kw}
     kw.setdefault("what", "")
     ps = c.get("prompts") or PROMPTS
     tpl = ps.get(key, ps.get("other", PROMPTS["other"]))
@@ -78,7 +90,8 @@ def _prompt(c: dict[str, Any], key: str, items: list[str] = (), **kw: Any) -> st
         tpl = PROMPTS.get(key, PROMPTS["other"])
         body = tpl.format(**kw)
     if items and "{items}" not in tpl:
-        body += _DONE.format(**kw)
+        one = len(items) == 1 and kw["what"]
+        body += (_DONE_JOB if kw["job"] else _DONE_ONE if one else _DONE_TYPE).format(**kw)
     return f"{ps.get('prefix', PROMPTS['prefix'])} {body}".strip()
 
 
@@ -97,10 +110,13 @@ def store_password(email: str) -> None:
         raise NotifyError("could not save the password to the Keychain")
 
 
-def smtp_send(cfg: dict[str, Any], subject: str, body: str, password: str, html: str | None = None) -> None:
+def smtp_send(cfg: dict[str, Any], subject: str, body: str, password: str, html: str | None = None,
+              headers: dict[str, str] | None = None) -> None:
     msg = EmailMessage()
     msg["From"] = msg["To"] = cfg["email"]
     msg["Subject"] = subject
+    for k, v in (headers or {}).items():
+        msg[k] = v
     msg.set_content(body)
     if html:
         msg.add_alternative(html, subtype="html")
@@ -111,10 +127,16 @@ def smtp_send(cfg: dict[str, Any], subject: str, body: str, password: str, html:
 
 
 def _day(v: Any) -> date | None:
-    try:
-        return datetime.fromisoformat(str(v)[:10]).date() if v else None
-    except ValueError:
+    if not v:
         return None
+    try:
+        dt = datetime.fromisoformat(str(v))
+        return dt.astimezone().date() if dt.tzinfo else dt.date()  # UTC stamps → the local day `today` uses
+    except ValueError:
+        try:
+            return datetime.fromisoformat(str(v)[:10]).date()
+        except ValueError:
+            return None
 
 
 def _days(n: int) -> str:
@@ -149,6 +171,7 @@ class Row:
     icon: str = ""       # badge symbol for a non-job row
     action: str = ""     # what to do next and where, for the candidate (the paste line below covers chat)
     prompt: str = ""     # exact text to paste into a Claude chat (PROMPTS); empty = nothing Claude can do
+    when: str = ""       # "Sent 1 Dec (1 day ago) · due Tue 8 Dec (6 days left)": how late vs the last day
 
 
 @dataclass
@@ -157,13 +180,13 @@ class Section:
     heading: str
     rows: list[Row] = field(default_factory=list)
     note: str = ""
-    ids: list[str] = field(default_factory=list)   # job ids listed (apply section): remembered so they are not repeated
+    ids: list[str] = field(default_factory=list)   # job ids listed (applied section): remembered so they are not repeated
     count: int = -1      # headline count (all of them, before the row cap); -1 = len(rows)
     more: int = 0        # rows hidden by `notify.section_max`
+    subject: str = ""    # set = this section's own email subject (moved forward), wins over the counts
 
 
 _PRE_APPLY = ("found", "scored", "queued", "prepared", "needs_review")
-_APPLY = ("queued", "prepared")
 
 
 def _others(n: int) -> str:
@@ -191,7 +214,8 @@ def _place(p: Any, s: Settings | None = None) -> str:
 
 
 def _job_row(p: Any, *chips: str, note: str = "", s: Settings | None = None, action: str = "") -> Row:
-    return Row(p.title, p.company, _place(p, s), p.url, note, [c for c in chips if c], action=action)
+    money = [pay.label(s, p.model_dump())] if s is not None and pay.enabled(s) else []
+    return Row(p.title, p.company, _place(p, s), p.url, note, [c for c in chips if c] + money, action=action)
 
 
 def _d(d: date) -> str:
@@ -222,89 +246,156 @@ def _short(text: str, n: int = 90) -> str:
     return one if len(one) <= n else one[:n - 1].rsplit(" ", 1)[0].rstrip(".,;:- ") + "\u2026"
 
 
-def _ready(store: Store, jid: str) -> bool:
-    """qa-review's qa.json passed: top-level `pass: true`, or every legacy `results` entry passed."""
-    try:
-        d = json.loads((store.job_dir(jid) / "qa.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    if not isinstance(d, dict):
-        return False
-    if "pass" in d:
-        return d["pass"] is True
-    qa = store.load_qa(jid)
-    return bool(qa) and all(r.passed for r in qa)
+def _when(sent: date | None, due: date | None, today: date) -> str:
+    """When it arrived and when it is due, so the candidate sees how long it has waited vs the last day."""
+    out = [f"Sent {_d(sent)} ({_ago((today - sent).days)})"] if sent else []
+    if due:
+        n = (due - today).days
+        out.append(f"due {due:%a} {_d(due)} (" + ("today" if n == 0 else f"{_days(n)} left" if n > 0 else f"{_days(-n)} late") + ")")
+    else:
+        out.append("no due date recorded")
+    return " \u00b7 ".join(out)
 
 
 def _in_days(n: int) -> str:
     return "today" if n == 0 else f"in {_days(n)}" if n > 0 else f"{_days(-n)} overdue"
 
 
-def _apply_section(s: Settings, c: dict[str, Any], jobs: dict[str, dict[str, Any]], store: Store, today: date) -> Section:
-    """Jobs from any source worth applying to (queued/prepared, still open) until you apply: ones not in an earlier
-    digest first, then best fit. `ids` = every job listed, so the next digest knows what is new."""
-    shown = set(_state(s).get("apply_shown") or [])
-    cands = []
+def _json(path: Any) -> dict[str, Any]:
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _documents(jd: Any, row: dict[str, Any], session: dict[str, Any]) -> list[str]:
+    """The r\u00e9sum\u00e9 and cover letter that went with an application, as far as the job dir records it."""
+    pick = _json(jd / "resume_choice.json")
+    if pick.get("action") == "reuse" and pick.get("name"):
+        resume = f"{pick['name']} v{pick.get('version')}"
+    elif pick.get("action"):
+        resume = "tailored for this job"
+    else:
+        resume = session.get("resume_version") or row.get("ResumeVersion") or ""
+    fields = _json(jd / "fill_plan.json").get("fields")
+    if fields:  # the form's own fields: a letter that was written is not always one the form took
+        taken = any(f.get("value") and ("cover" in str(f.get("label")).lower() or "cover_letter" in str(f.get("value")))
+                    for f in fields if isinstance(f, dict))
+        letter = "cover letter attached" if taken else "no cover letter field on the form"
+    else:
+        letter = "cover letter written" if (jd / "cover_letter.txt").is_file() else "no cover letter"
+    return [f"R\u00e9sum\u00e9: {resume}" if resume else "", letter]
+
+
+def _left_blank(jd: Any, session: dict[str, Any]) -> str:
+    """Fields the fill script left empty and no later step recorded (fill_summary.json)."""
+    fill = _json(jd / "fill_summary.json")
+    typed = {e.get("label") for e in session.get("entered") or [] if isinstance(e, dict)}
+    labels = [f.get("label") for f in fill.get("failed") or [] if isinstance(f, dict)] + list(fill.get("skipped") or [])
+    blank = list(dict.fromkeys(str(x) for x in labels if x and x not in typed and "(not on this form)" not in str(x)))
+    more = f" +{len(blank) - 4}" if len(blank) > 4 else ""
+    return f"left blank: {', '.join(blank[:4])}{more}" if blank else ""
+
+
+def _applied_section(s: Settings, c: dict[str, Any], jobs: dict[str, dict[str, Any]], items: list[dict[str, Any]],
+                     store: Store, today: date) -> Section:
+    """What career-os submitted for the candidate since the last digest: submit clicked (apply_session.json) and the
+    tracker says it went in. Applications made by hand, and clicks never confirmed, are not listed. Never capped."""
+    state = _state(s)
+    seen = set(state.get("applied_reported") or [])
+    since = _day(state.get("last_sent")) or today - timedelta(days=c["every_days"] or (7 if c["digest"] == "weekly" else 1))
+    found = []
     for jid, j in jobs.items():
-        p = store.load_posting(jid) if str(j.get("Status")) in _APPLY else None
-        if p is None or (_day(p.closes_at) and _day(p.closes_at) < today):
+        d = _day(j.get("DateApplied"))
+        if jid in seen or str(j.get("Status")) not in SUBMITTED or not d or d < since:
             continue
-        cands.append((jid not in shown, int(j.get("Fit") or 0), str(j.get("DateFound") or ""), jid, p))
-    rk = ranking_or_default(s)
-    def day(p: Any) -> date | None:
-        return _day(p.first_published or p.posted_at)
-
-    def bucket(p: Any) -> float:
-        d = day(p)
-        return age_bucket(datetime.combine(d, datetime.min.time()) if d else None,
-                          datetime.combine(today, datetime.min.time()), rk["age_bucket_days"])
-
-    # Newest post day first (freshness first), then not in an earlier email, then best fit, then newest found.
-    cands.sort(key=lambda x: x[2], reverse=True)
-    cands.sort(key=lambda x: (bucket(x[4]), not x[0], -x[1]))
-    top = cands[:min(c["apply_max"], c["section_max"])]
-    rows = [_job_row(p, "urgent" if is_urgent(day(p), today, rk["urgent_post_days"]) else "",
-                     f"fit {fit}" if fit else "", "ready" if _ready(store, jid) else "", s=s,
-                     note=_fresh(p.first_published or p.posted_at, found, today)) for _, fit, found, jid, p in top]
-    for r, (_, _, _, jid, p) in zip(rows, top):
-        r.prompt = _prompt(c, "apply", title=p.title, company=p.company, job=jid)
-    return Section("apply", "Apply to these", rows, "Not applied yet. Newest posted first, then jobs you have not seen in an earlier email, then best fit.",
-                   [jid for _, _, _, jid, _ in top], len(cands), len(cands) - len(top))
-
-
-def _fresh(posted: Any, found: Any, today: date) -> str:
-    """"Posted 18 Nov (3 days ago) \u00b7 found today": when the job came out and when career-os first saw it."""
-    pd, fd = _day(posted), _day(found)
-    parts = []
-    if pd:
-        parts.append(f"Posted {_d(pd)} ({_ago((today - pd).days)})" if pd != today else "Posted today")
-    if fd:
-        n = (today - fd).days
-        if parts:
-            parts.append("found today" if n <= 0 else f"found {_d(fd)}")
-        else:
-            parts.append("Found today" if n <= 0 else f"Found {_d(fd)} ({_ago(n)})")
-    return " \u00b7 ".join(parts)
+        jd = store.job_dir(jid)
+        session = _json(jd / "apply_session.json")
+        if session.get("submit_clicked"):
+            found.append((d, str(j.get("Company") or ""), jid, j, jd, session))
+    rows = []
+    for _, _, jid, j, jd, session in sorted(found, key=lambda x: (x[0], x[1], x[2]), reverse=True):
+        p = store.load_posting(jid)
+        tier = j.get("Override") if j.get("Override") in ("A", "B", "C") else j.get("Tier")
+        todo = [str(i.get("What to do") or "") for i in items if str(i.get("JobID") or "") == jid
+                and i.get("Type") != FOLLOW]
+        note = " \u00b7 ".join(x for x in (*_documents(jd, j, session), _left_blank(jd, session)) if x)
+        money = [pay.label(s, p.model_dump())] if p and pay.enabled(s) else []
+        rows.append(Row(p.title if p else str(j.get("Role") or ""), p.company if p else str(j.get("Company") or ""),
+                        _place(p, s) if p else "", p.url if p else str(j.get("URL") or ""), note,
+                        ([f"tier {tier}"] if tier else []) + money,
+                        action=_short(todo[0]) + (f" (+{len(todo) - 1} more)" if todo[1:] else "") if todo else ""))
+    return Section("applied", "Applied for you", rows, "Submitted since the last email.", [x[2] for x in found])
 
 
 def _deadline_section(s: Settings, c: dict[str, Any], jobs: dict[str, dict[str, Any]], items: list[dict[str, Any]], store: Store,
                       today: date) -> Section:
-    found: list[tuple[date, Row]] = []
+    found: list[tuple[tuple[bool, date], Row]] = []   # high-priority items sort first so the row cap never hides them
     for jid, j in jobs.items():
         p = store.load_posting(jid) if str(j.get("Status")) in _PRE_APPLY else None
         d = _day(p.closes_at) if p else None
         if p and d and 0 <= (d - today).days <= c["deadline_days"]:
-            row = _job_row(p, f"closes {_in_days((d - today).days)}", s=s)
+            row = _job_row(p, s=s)
+            row.when = _when(None, d, today).replace("due", "closes", 1)
             row.prompt = _prompt(c, "apply", title=p.title, company=p.company, job=jid)
-            found.append((d, row))
+            found.append(((True, d), row))
     for it in items:
         d = _day(it.get("Due"))
-        if d and it.get("Type") != FOLLOW and (d - today).days <= c["deadline_days"]:
+        if d and it.get("Type") != FOLLOW and ((d - today).days <= c["deadline_days"] or it.get("Priority") == "H"):
+            # high priority (assessments, interviews): every digest until it is done, however far out
             why = str(it.get("Due reason") or "")
-            found.append((d, Row(_short(it.get("What to do") or ""), chips=[f"{why + ': ' if why else ''}{_in_days((d - today).days)}"],
-                                 icon="!", prompt=_prompt(c, "deadline", [str(it["ID"])] if it.get("ID") else [],
-                                                          what=_short(it.get("What to do") or "")))))
-    return _cap(Section("deadlines", "Deadlines", [r for _, r in sorted(found, key=lambda x: x[0])]), c["section_max"])
+            found.append(((it.get("Priority") != "H", d), Row(_short(it.get("What to do") or ""), chips=[why] if why else [],
+                                 icon="!", when=_when(_day(it.get("Created")), d, today),
+                                 prompt=_prompt(c, "deadline", [str(it["ID"])] if it.get("ID") else [], str(it.get("Type") or "other"),
+                                                what=_short(it.get("What to do") or "")))))
+    sec = _cap(Section("deadlines", "Deadlines", [r for _, r in sorted(found, key=lambda x: x[0])]), c["section_max"])
+    hs = sorted((it for it in items if it.get("Priority") == "H" and it.get("Type") != FOLLOW and _day(it.get("Due"))),
+                key=lambda it: _day(it.get("Due")))
+    sec.subject = (_due_line(hs[0], today) or "") if hs else ""
+    return sec
+
+
+_MOVED = ("screening", "interview", "offer")
+
+
+def _moved_section(s: Settings, c: dict[str, Any], jobs: dict[str, dict[str, Any]], items: list[dict[str, Any]],
+                   store: Store, today: date) -> Section:
+    """Jobs whose status.json history entered screening/interview/offer in the last `moved_forward_days` and are
+    still there (a later rejection drops them). From status history, so it works however the status changed."""
+    found: list[tuple[str, str, date | None, Row]] = []
+    for jid in jobs:
+        try:
+            st = json.loads((store.job_dir(jid) / "status.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(st, dict) or st.get("status") not in _MOVED:
+            continue
+        hit = next((h for h in reversed(st.get("history") or []) if isinstance(h, dict) and h.get("status") in _MOVED), None)
+        when = _day(hit.get("at")) if hit else None
+        p = store.load_posting(jid)
+        if not when or not p or not 0 <= (today - when).days <= c["moved_forward_days"]:
+            continue
+        stage = "assessment" if hit["status"] == "screening" and "assess" in str(hit.get("note") or "").lower() else hit["status"]
+        mine = sorted((i for i in items if str(i.get("JobID") or "") == jid and i.get("Type") != FOLLOW
+                       and (_day(i.get("Created")) or when) >= when),  # older items belong to an earlier stage
+                      key=lambda i: (_day(i.get("Due")) is None, _day(i.get("Due")) or today))
+        due = _day(mine[0].get("Due")) if mine else None
+        row = _job_row(p, stage, note=_short(mine[0].get("What to do") or "") if mine else "", s=s)
+        row.when = _when(when, due, today)
+        row.prompt = _prompt(c, "moved", [str(mine[0]["ID"])] if mine and mine[0].get("ID") else [],
+                             stage=stage, company=p.company, title=p.title, job=jid)
+        found.append((str(hit.get("at")), stage, due, row))
+    found.sort(key=lambda x: x[0], reverse=True)
+    companies = list(dict.fromkeys(r.company for *_, r in found))
+    if len(companies) == 1:
+        _, stage, due, r = found[0]
+        subj = f"Next round: {r.company} {stage}" + (f" due {due:%b} {due.day}" if due else "")
+    else:
+        subj = f"Next round at {len(companies)} companies"
+    return _cap(Section("moved", "You moved forward", [r for *_, r in found],
+                        "A company moved you to the next round. Do these first." if found else "", subject=subj),
+                c["section_max"])
 
 
 def _sent_drafts(store: Store, jid: str) -> list[dict[str, Any]]:
@@ -353,7 +444,8 @@ def _follow_rows(items: list[dict[str, Any]], jobs: dict[str, dict[str, Any]], s
         chips = ["follow-up ready"] if ready else []
         row = _job_row(p, *chips, note=note, s=s, action=action) if p else Row(title, note=note, chips=chips, icon="\u21bb", action=action)
         if not p and c is not None:   # orphan item (posting gone): Claude can still walk through it
-            row.prompt = _prompt(c, "other", [str(i["ID"]) for i in its if i.get("ID")])
+            row.prompt = _prompt(c, "other", [str(i["ID"]) for i in its if i.get("ID")], FOLLOW,
+                                 what=_short(its[0].get("What to do") or ""))
         elif p and c is not None:
             key = "send_followup" if nxt else "draft_followup" if since_out else "draft_outreach"
             row.prompt = _prompt(c, key, [str(i["ID"]) for i in its if i.get("ID")], title=p.title,
@@ -366,6 +458,7 @@ def _follow_rows(items: list[dict[str, Any]], jobs: dict[str, dict[str, Any]], s
 # Needs you: one row per Type, most urgent first. (singular/plural label, badge symbol)
 _NEEDS = {"scam_suspected": ("scam warning", "scam warnings", "!"),
           "review": ("application ready for your review", "applications ready for your review", "\u2713"),
+          "paste_text": ("posting needs its text pasted", "postings need their text pasted", "\u2022"),
           "qa_fail": ("QA failure to decide", "QA failures to decide", "\u00d7"),
           "injection_suspected": ("posting with hidden text to check", "postings with hidden text to check", "!"),
           "question": ("form question to answer", "form questions to answer", "?"),
@@ -375,7 +468,8 @@ _NEEDS = {"scam_suspected": ("scam warning", "scam warnings", "!"),
           "laptop_required": ("step that needs your laptop", "steps that need your laptop", "\u2022"),
           "salary": ("salary question", "salary questions", "$"),
           "profile_gap": ("profile gap to fill", "profile gaps to fill", "?"),
-          "referral": ("referral to ask for", "referrals to ask for", "@"),
+          "referral": ("referral ask for you to send", "referral asks for you to send", "@"),
+          "referral_ready": ("referral came through \u2192 submit", "referrals came through \u2192 submit", "\u2713"),
           "send_email": ("email to send", "emails to send", "@"),
           "send_linkedin": ("LinkedIn message to send", "LinkedIn messages to send", "@"),
           "other": ("other task", "other tasks", "\u2022")}
@@ -383,6 +477,7 @@ _NEEDS = {"scam_suspected": ("scam warning", "scam warnings", "!"),
 
 _ACT = {"scam_suspected": "Check each one, then skip the job or dismiss the warning.",
         "review": "Open each, read the résumé and letter, then submit. Or paste the prompt below into a Claude chat.",
+        "paste_text": "Open each posting, copy its text, then run `careeros job describe <job_id>` (or paste it into a Claude chat). Until then it cannot be scored.",
         "qa_fail": "Decide per job: regenerate or skip. Or paste the prompt below into a Claude chat.",
         "injection_suspected": "Read the flagged text, then skip the job or clear the flag.",
         "question": "Paste the prompt below into a Claude chat; it drafts the answers for your approval.",
@@ -392,14 +487,21 @@ _ACT = {"scam_suspected": "Check each one, then skip the job or dismiss the warn
         "laptop_required": "On your laptop, do the step named, then mark it done in Today.",
         "salary": "Give your answer once: paste the prompt below into a Claude chat so it is saved and reused.",
         "profile_gap": "Paste the prompt below into a Claude chat; it asks you only for the facts.",
-        "referral": "Paste the prompt below into a Claude chat to draft the referral asks; you send them.",
+        "referral": "Paste the prompt below into a Claude chat to draft the referral asks; you send them. Applications do not wait.",
+        "referral_ready": "Submit it by hand (or confirm your referrer did), then paste the prompt below to mark it applied.",
         "send_email": "Paste the prompt below into a Claude chat; each email still needs your yes.",
         "send_linkedin": "Open the drafted message and send it yourself on LinkedIn (never automated).",
         "other": "Do each task, then mark it done in Today."}
 
 
 # Types Claude can act on from chat; the rest (scam, ghost, LinkedIn, laptop steps...) are the candidate's alone.
-_CHAT = {"review", "qa_fail", "question", "captcha", "salary", "profile_gap", "referral", "send_email"}
+_CHAT = {"review", "qa_fail", "question", "captcha", "salary", "profile_gap", "referral", "referral_ready", "send_email"}
+
+
+def _needs_type(i: dict[str, Any]) -> str:
+    """`review` Action Items that only ask for the posting text (alert imports, inbox-sync skill) are not applications."""
+    ty = str(i.get("Type") or "other")
+    return "paste_text" if ty == "review" and str(i.get("What to do") or "").lower().startswith("paste the posting text") else ty
 
 
 def _needs_rows(items: list[dict[str, Any]], jobs: dict[str, dict[str, Any]], store: Store, url: str = "",
@@ -407,7 +509,7 @@ def _needs_rows(items: list[dict[str, Any]], jobs: dict[str, dict[str, Any]], st
     by: dict[str, list[dict[str, Any]]] = {}
     for i in items:
         if i.get("Type") != FOLLOW and _kind(i) != REACH_FIRST:
-            by.setdefault(str(i.get("Type") or "other"), []).append(i)
+            by.setdefault(_needs_type(i), []).append(i)
     order = list(_NEEDS)
     rows = []
     def urgency(k: str) -> tuple[bool, int]:   # most urgent item of the group: overdue first, then H/M/L
@@ -418,12 +520,12 @@ def _needs_rows(items: list[dict[str, Any]], jobs: dict[str, dict[str, Any]], st
         its, n = by[ty], len(by[ty])
         one, many, icon = _NEEDS.get(ty) or (f"{ty.replace('_', ' ')} item", f"{ty.replace('_', ' ')} items", "\u2022")
         ids = [str(i["ID"]) for i in its if i.get("ID")]
-        pr = _prompt(c, ty if ty in PROMPTS else "other", ids) if c is not None and ty in _CHAT else ""
+        pr = _prompt(c, ty if ty in PROMPTS else "other", ids, ty, what=_short(its[0].get("What to do") or "")) if c is not None and ty in _CHAT else ""
         if n == 1:
             rows.append(Row(_short(its[0].get("What to do") or one), icon=icon, action=_ACT.get(ty, _ACT["other"]), url=url, prompt=pr))
             continue
         title = f"{n} {many}"
-        if ty == "review":
+        if ty in ("review", "paste_text"):
             names = []
             for i in its:
                 jid = str(i.get("JobID") or "")
@@ -437,7 +539,7 @@ def _needs_rows(items: list[dict[str, Any]], jobs: dict[str, dict[str, Any]], st
 
 
 def build_sections(s: Settings, today: date | None = None) -> list[Section]:
-    """Non-empty sections in email order: follow up, deadlines, apply, needs you, then the older ones. Every
+    """Non-empty sections in email order: moved forward, applied for you, follow up, deadlines, needs you, then the older ones. Every
     section shows at most `notify.section_max` rows; `count` is the full number, `more` what the cap hid."""
     today = today or date.today()
     c = config(s)
@@ -458,7 +560,8 @@ def build_sections(s: Settings, today: date | None = None) -> list[Section]:
         note = ("Applied today" if n == 0 else f"Applied {_days(n)} ago") + " \u00b7 no contact yet" if since else "no contact yet"
         row = _job_row(p, note=note) if p else Row(_short(it.get("What to do") or ""), note=note, icon="@")
         if not p:
-            row.prompt = _prompt(c, "other", [str(it["ID"])] if it.get("ID") else [])
+            row.prompt = _prompt(c, "other", [str(it["ID"])] if it.get("ID") else [], FOLLOW,
+                                 what=_short(it.get("What to do") or ""))
         else:
             row.prompt = _prompt(c, "draft_outreach", [str(it["ID"])] if it.get("ID") else [], title=p.title,
                                  company=p.company, job=p.job_id)
@@ -468,13 +571,16 @@ def build_sections(s: Settings, today: date | None = None) -> list[Section]:
     need_rows = _needs_rows(items, jobs, store, url, today, c)
     need_total = sum(1 for i in items if i.get("Type") != FOLLOW and _kind(i) != REACH_FIRST)
     reach_first = [Row(_short(i.get("What to do") or ""), icon="!",
-                       prompt=_prompt(c, "reach_first", [str(i["ID"])] if i.get("ID") else []))
+                       prompt=_prompt(c, "reach_first", [str(i["ID"])] if i.get("ID") else [], FOLLOW,
+                                      what=_short(i.get("What to do") or "")))
                    for i in items if _kind(i) == REACH_FIRST]
     needs = _cap(Section("needs", "Needs you", need_rows,
                          f"Tasks waiting on you. On your laptop, open Today at {url} (start it with `careeros ui`); "
                          "or do them by chat with Claude. Each line says how.", count=need_total), min(cap, 6))
-    secs = [_cap(Section("follow", "Follow up", follow_rows, "Jobs you applied to or emailed with no reply yet. For each 'follow-up ready' one the follow-up is drafted: say \"send the follow-ups\" to Claude in chat."), cap),
-            _deadline_section(s, c, jobs, items, store, today), _apply_section(s, c, jobs, store, today), needs,
+    secs = [_moved_section(s, c, jobs, items, store, today),
+            _applied_section(s, c, jobs, items, store, today),
+            _cap(Section("follow", "Follow up", follow_rows, "Jobs you applied to or emailed with no reply yet. For each 'follow-up ready' one the follow-up is drafted: say \"send the follow-ups\" to Claude in chat."), cap),
+            _deadline_section(s, c, jobs, items, store, today), needs,
             _cap(Section("reach_first", "Reach out before applying to more", reach_first, WHY[REACH_FIRST] if reach_first else ""), cap),
             _cap(Section("reach", "Reach out", [r for _, r in reach], WHY["reach_out"] if reach else ""), cap)]
     secs += _extra_sections(s, today, store)
@@ -494,14 +600,38 @@ def _summary(secs: list[Section]) -> str:
             or " \u00b7 ".join(f"{x.count if x.count >= 0 else len(x.rows)} {x.heading.lower()}" for x in secs) or "nothing urgent")
 
 
+_START = ("moved", "deadlines", "follow", "needs", "reach_first", "reach", "watch")
+
+
+def start_here(secs: list[Section], n: int = 3) -> list[Row]:
+    """The few rows to do first: the top row of each section, most urgent section first, then second rows."""
+    by = {x.key: x.rows for x in secs}
+    out: list[Row] = []
+    for depth in range(n):
+        for k in _START:
+            rows = by.get(k) or []
+            if len(out) < n and depth < len(rows):
+                out.append(rows[depth])
+    return out
+
+
+def _who(r: Row) -> str:
+    return r.title + (f", {r.company}" if r.company else "")
+
+
 def render_text(secs: list[Section], today: date | None = None, footer: str = "") -> str:
     def line(r: Row) -> str:
         first = f"- {r.title}" + (f", {r.company}" if r.company else "") + (f": {r.url}" if r.url and r.company else "")
-        sub = " \u00b7 ".join([x for x in (r.location, r.note) if x] + [f"[{c}]" for c in r.chips])
+        sub = " \u00b7 ".join([x for x in (r.location, r.note, r.when) if x] + [f"[{c}]" for c in r.chips])
         return (first + (f"\n  {sub}" if sub else "") + (f"\n  Next: {r.action}" if r.action else "")
                 + (f"\n  Paste in Claude: {r.prompt}" if r.prompt else ""))
 
     out = ["Your job search today" + (f", {today.strftime('%a %d %b %Y')}" if today else "") + f"\n{_summary(secs)}"]
+    top = start_here(secs)
+    if top:
+        out.append("Start here\n" + "\n".join(f"{i}. {_who(r)}" + (f"\n   {r.when}" if r.when else "")
+                                               + (f"\n   Paste in Claude: {r.prompt}" if r.prompt else "")
+                                               for i, r in enumerate(top, 1)))
     for x in secs:
         n = x.count if x.count >= 0 else len(x.rows)
         more = f"\n+{x.more} more: open Today (`careeros ui`)" if x.more else ""
@@ -518,14 +648,14 @@ def build_digest(s: Settings, today: date | None = None) -> str | None:
     return render_text(secs, today, footer(config(s))) if secs else None
 
 
-_LABEL = {"apply": ("job to apply to", "jobs to apply to"), "follow": ("follow-up due", "follow-ups due"),
+_LABEL = {"moved": ("next round", "next rounds"), "applied": ("job applied for you", "jobs applied for you"), "follow": ("follow-up due", "follow-ups due"),
           "deadlines": ("deadline soon", "deadlines soon"), "needs": ("task waiting on you", "tasks waiting on you")}
 
 
 def counts(secs: list[Section]) -> list[tuple[int, str]]:
-    """(n, label) per headline section, in email order: 6 jobs to apply to, 3 follow-ups, ..."""
+    """(n, label) per headline section, in email order: 6 jobs applied for you, 3 follow-ups, ..."""
     out = []
-    for key in ("follow", "deadlines", "apply", "needs"):
+    for key in ("moved", "applied", "follow", "deadlines", "needs"):
         x = next((x for x in secs if x.key == key), None)
         n = (x.count if x.count >= 0 else len(x.rows)) if x else 0
         if n:
@@ -534,16 +664,87 @@ def counts(secs: list[Section]) -> list[tuple[int, str]]:
     return out
 
 
+def _due_line(it: dict[str, Any], today: date) -> str | None:
+    d = _day(it.get("Due"))
+    what = re.sub(r"\s*[(:].*", "", str(it.get("What to do") or ""))   # "Globex assessments (one set…): …" -> name only
+    return f"Due {_in_days((d - today).days)}: {_short(what, 35)}" if d else None
+
+
+def deadline_urgents(s: Settings, today: date, hm: str | None = None, **kw: Any) -> list[str]:
+    """ONE urgent email listing every pending next step (open high-priority Action Item with a due date, or on a job
+    that moved to screening/interview/offer even with no due date). Sent at once when a step is new (`due:<ID>`), and
+    again every morning at/after `notify.send_at` while any step is pending (`hm` = local "HH:MM"; user 2026-12-05).
+    Called from the tick."""
+    from careeros import mailstyle as ms
+
+    tr, store = Tracker(settings=s), Store(s)
+    moved = {str(j["JobID"]): str(j.get("Company") or "") for j in tr.list_jobs() if str(j.get("Status")) in _MOVED}
+    steps = []
+    for it in tr.list_action_items(open_only=True):
+        d, jid = _day(it.get("Due")), str(it.get("JobID") or "")
+        if it.get("Priority") != "H" or it.get("Type") == FOLLOW or not it.get("ID"):
+            continue
+        if d and d >= today:
+            line = _due_line(it, today)
+        elif not d and jid in moved:   # next round with no deadline given (e.g. an untimed assessment)
+            line = f"Next step at {moved[jid] or it.get('Company') or 'a company'}: no deadline given"
+        else:
+            continue
+        p = store.load_posting(jid) if jid else None
+        steps.append((d or date.max, it, line, p))
+    if not steps:
+        return []
+    sent = set(_state(s).get("urgent") or [])
+    new = [st for st in steps if f"due:{st[1]['ID']}" not in sent]
+    morning = hm is not None and hm >= config(s)["send_at"] and f"steps:{today.isoformat()}" not in sent
+    if not new and not morning:
+        return ["already_sent"]
+    steps.sort(key=lambda x: x[0])
+    if len(steps) == 1:
+        subject = steps[0][2]
+    else:
+        names = [(p.company if p else str(it.get("Company") or _short(it.get("What to do") or "", 20)))
+                 + (f" {d:%b} {d.day}" if d != date.max else "") for d, it, _l, p in steps]
+        subject = f"{len(steps)} next steps: " + ", ".join(names)
+        subject = subject if len(subject) <= 55 else subject[:54].rstrip(", ") + "\u2026"
+    text, blocks = [], [ms.verdict(subject, "warn")]
+    for i, (d, it, _l, p) in enumerate(steps, 1):
+        role = f"{p.title} at {p.company}" if p else _short(it.get("What to do") or "", 60)
+        when = _when(_day(it.get("Created")), None if d == date.max else d, today)
+        what = re.split(r"(?<=[.!?])\s+", str(it.get("What to do") or "").strip())   # one sentence per line
+        link = str(it.get("Link") or "")
+        text += [f"{i}. {role}" + (f": {p.url}" if p and p.url else ""), f"   {when}", *(f"   {x}" for x in what)]
+        text += ([f"   Invite: {link}"] if link else []) + [""]
+        blocks.append(ms._row(
+            f'<div style="border-top:1px solid #e2e8f0;padding-top:12px;font-size:16px;font-weight:700;line-height:1.4">'
+            f'{i}. {_link(role, p.url if p else "")}</div>'
+            f'<div style="padding-top:2px;font-size:13px;font-weight:700;color:#b45309">{_html.escape(when)}</div>'
+            + "".join(f'<div class="m" style="padding-top:3px;font-size:14px;line-height:1.45;color:#334155">{_html.escape(x)}</div>'
+                      for x in what)))
+        if link:
+            blocks.append(ms.button("Open the invite", link))
+    html = ms.page("career-os", "Next steps", blocks, footer="Sent when a new next step appears and each morning until done; lists all pending ones. "
+                   "Turn off: pipeline.yaml notify.urgent.")
+    key = "due:" + ",".join(str(st[1]["ID"]) for st in new) if new else f"steps:{today.isoformat()}"
+    res = send_urgent(s, key, subject, "\n".join(text).strip(), html=html, **kw)
+    if res == "sent":   # a send after send_at also counts as today's morning email
+        today_key = [f"steps:{today.isoformat()}"] if hm is not None and hm >= config(s)["send_at"] else []
+        _save(s, urgent=sorted({*(_state(s).get("urgent") or []), *(f"due:{st[1]['ID']}" for st in new), *today_key}))
+    return [res]
+
+
 def subject_for(secs: list[Section]) -> str:
-    order = {"jobs to apply to": 0, "job to apply to": 0, "follow-up due": 1, "follow-ups due": 1,
-             "deadline soon": 2, "deadlines soon": 2}
-    cs = sorted(counts(secs), key=lambda x: order.get(x[1], 3))[:3]
-    while cs:
-        subj = "career-os: " + ", ".join(f"{n} {w}" for n, w in cs)
-        if len(subj) <= 60:
-            return subj
-        cs.pop()
-    return "career-os: what needs you today"
+    own = next((x.subject for x in secs if x.subject and x.rows), None)   # moved forward, then a high-priority deadline
+    if own:
+        return f"{JOBS}: {own}"
+    short = {"job applied for you": "applied", "jobs applied for you": "applied", "follow-up due": "follow-up",
+             "follow-ups due": "follow-ups", "deadline soon": "due soon", "deadlines soon": "due soon",
+             "task waiting on you": "task", "tasks waiting on you": "tasks"}
+    order = {"applied": 0, "follow-up": 1, "follow-ups": 1, "due soon": 2}
+    cs = sorted(((n, short.get(w, w)) for n, w in counts(secs)), key=lambda x: order.get(x[1], 3))[:2]
+    if cs:   # short enough to read in an inbox list: "career-os · Jobs: 4 applied, 13 follow-ups"
+        return f"{JOBS}: " + ", ".join(f"{n} {w}" for n, w in cs)
+    return f"{JOBS}: what needs you today"
 
 
 def initials(company: str) -> str:
@@ -569,7 +770,7 @@ def render_html(secs: list[Section], today: date | None = None, footer: str = ""
     for x in secs:
         n = x.count if x.count >= 0 else len(x.rows)
         body += (f'<tr><td class="h" style="padding:28px 0 8px;font-size:13px;font-weight:700;letter-spacing:.04em;'
-                 f'text-transform:uppercase;color:#475569">{e(x.heading)} ({n})</td></tr>')
+                 f'text-transform:uppercase;color:{"#15803d" if x.key == "moved" else "#475569"}">{e(x.heading)} ({n})</td></tr>')
         if x.note:
             body += f'<tr><td class="m" style="padding:0 0 8px;font-size:13px;line-height:1.4;color:#64748b">{e(x.note)}</td></tr>'
         for r in x.rows:
@@ -592,6 +793,7 @@ def render_html(secs: list[Section], today: date | None = None, footer: str = ""
                 f'<div class="t" style="font-size:{size};font-weight:700;line-height:1.35;color:#0f172a">{t}</div>',
                 f'<div class="m" style="font-size:14px;line-height:1.4;color:#475569">{line2}</div>' if line2 else "",
                 f'<div class="m" style="font-size:13px;line-height:1.4;color:#64748b">{e(r.note)}</div>' if r.note else "",
+                f'<div style="font-size:13px;font-weight:700;line-height:1.4;color:#b45309">{e(r.when)}</div>' if r.when else "",
                 f'<div class="t" style="padding-top:2px;font-size:13px;line-height:1.4;color:#0f172a"><b>Next:</b> {e(r.action)}</div>' if r.action else "",
                 (f'<div class="m" style="padding-top:4px;font-size:12px;line-height:1.4;color:#475569">Paste in Claude:</div>'
                  f'<div class="p" style="margin-top:2px;padding:6px 8px;border-radius:6px;background:#f1f5f9;color:#0f172a;'
@@ -606,6 +808,17 @@ def render_html(secs: list[Section], today: date | None = None, footer: str = ""
             body += (f'<tr><td class="m" style="padding:6px 0 0;font-size:13px;color:#64748b">+{x.more} more: open Today '
                      f'(<code>careeros ui</code>)</td></tr>')
     foot = f'<tr><td class="m" style="padding:28px 0 0;font-size:12px;line-height:1.5;color:#64748b">{e(footer)}</td></tr>' if footer else ""
+    top = "".join(
+        f'<div style="padding-top:10px;font-size:15px;font-weight:700;line-height:1.35;color:#1e40af">{i}. {e(_who(r))}</div>'
+        + (f'<div style="padding-top:2px;font-size:13px;font-weight:700;line-height:1.4;color:#b45309">{e(r.when)}</div>'
+           if r.when else "")
+        + (f'<div class="p" style="margin-top:4px;padding:6px 8px;border-radius:6px;background:#ffffff;color:#0f172a;'
+           f'font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.4;user-select:all;-webkit-user-select:all">'
+           f'{e(r.prompt)}</div>' if r.prompt else "") for i, r in enumerate(start_here(secs), 1))
+    if top:
+        top = ('<tr><td style="padding:16px 0 0"><div style="background:#eff6ff;border:1px solid #2563eb33;border-radius:8px;'
+               'padding:14px 16px"><div style="font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;'
+               f'color:#2563eb">Start here</div>{top}</div></td></tr>')
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">'
@@ -623,13 +836,19 @@ def render_html(secs: list[Section], today: date | None = None, footer: str = ""
         '<tr><td class="t" style="font-size:22px;font-weight:700;line-height:1.3;color:#0f172a">Your job search today</td></tr>'
         f'<tr><td class="m" style="padding-top:4px;font-size:13px;color:#64748b">{e(today.strftime("%a %d %b %Y"))}</td></tr>'
         f'<tr><td class="t" style="padding-top:8px;font-size:15px;line-height:1.4;color:#0f172a">{e(_summary(secs))}</td></tr>'
-        f"{body}{foot}</table></td></tr></table></td></tr></table></body></html>")
+        f"{top}{body}{foot}</table></td></tr></table></td></tr></table></body></html>")
 
 
 def _extra_sections(s: Settings, today: date, store: Store) -> list[Section]:
     """REQ-159 watch jobs not yet digested, REQ-160 heads-up before a high/peak season (once per window and year)."""
     rows = []
-    for jid in _state(s).get("watch_pending") or []:
+
+    def prio(jid: str) -> float:
+        p, sc = store.load_posting(jid), store.load_score(jid)
+        return pay.priority(s, p.model_dump(), sc.fit) if p and sc else 0
+
+    pending = _state(s).get("watch_pending") or []
+    for jid in sorted(pending, key=prio, reverse=True) if pay.enabled(s) else pending:
         p = store.load_posting(jid)
         sc = store.load_score(jid)
         if p:
@@ -701,20 +920,42 @@ def maybe_send_digest(s: Settings, now: datetime, *, sender: Callable[..., None]
         (sender or smtp_send)(c, subject_for(secs), render_text(secs, today, footer(c)), (keychain or keychain_password)(c["email"]),
                               html=render_html(secs, today, footer(c)))
         up = _heads_up(s, today)
-        live = {str(j["JobID"]) for j in Tracker(settings=s).list_jobs() if str(j.get("Status")) in _APPLY}
-        shown = sorted(({*(_state(s).get("apply_shown") or [])} & live)    # applied/closed jobs drop out: no cap
-                       | set(next((x.ids for x in secs if x.key == "apply"), [])))
-        _save(s, last_sent=today.isoformat(), watch_pending=[], apply_shown=shown,
+        reported = sorted({*(_state(s).get("applied_reported") or []),
+                           *next((x.ids for x in secs if x.key == "applied"), [])})
+        _save(s, last_sent=today.isoformat(), watch_pending=[], applied_reported=reported,
               season_pinged=[*(_state(s).get("season_pinged") or []), *([f"{up['name']}:{up['starts'][:4]}"] if up else [])])
     except Exception as e:  # noqa: BLE001 - never crash the tick; the message never contains the password
         return f"error: {type(e).__name__}: {e}"[:200]
     return "sent"
 
 
+_URGENT_FOOT = "Sent once by career-os the moment it found this. Turn off: pipeline.yaml notify.urgent."
+
+
+def _link(text: str, url: str) -> str:
+    e = _html.escape
+    return (f'<a href="{e(url, quote=True)}" style="color:#1d4ed8;text-decoration:underline">{e(text)}</a>'
+            if url.startswith(("https://", "http://")) else e(text))
+
+
+def urgent_html(subject: str, body: str) -> str:
+    """Urgent email look: the subject as the verdict; the first line (the role) linked to the first URL, once."""
+    from careeros import mailstyle as ms
+
+    lines = [x.strip() for x in body.splitlines() if x.strip()]
+    links = [x for x in lines if x.startswith(("https://", "http://"))]
+    rest = [x for x in lines if x not in links]
+    first = (f'<div style="font-size:16px;font-weight:700;line-height:1.4">{_link(rest[0], links[0])}</div>'
+             if rest and links else "")
+    return ms.page("career-os", "Urgent", [ms.verdict(subject, "warn"),
+                                           ms._row(first) if first else "", ms.section("", rest[1:] if first else rest),
+                                           *(ms.button("Open link", u) for u in links[1:])], footer=_URGENT_FOOT)
+
+
 def send_urgent(s: Settings, key: str, subject: str, body: str, *, sender: Callable[..., None] | None = None,
-                keychain: Callable[[str], str] | None = None) -> str:
+                keychain: Callable[[str], str] | None = None, html: str | None = None) -> str:
     """Email now (call it from a tick), not waiting for the digest. One send per `key`, forever. Subject gets
-    "Urgent: ". Status word like `maybe_send_digest`; failure leaves the key unsent so the next tick retries."""
+    "career-os · Jobs · Urgent: ". Status word like `maybe_send_digest`; failure leaves the key unsent so the next tick retries."""
     c = config(s)
     if not c["enabled"] or not c["urgent"]:
         return "disabled"
@@ -723,9 +964,38 @@ def send_urgent(s: Settings, key: str, subject: str, body: str, *, sender: Calla
     sent_keys = _state(s).get("urgent") or []
     if key in sent_keys or (key.startswith("job:") and {f"watch:{key[4:]}", f"fresh:{key[4:]}"} & set(sent_keys)):
         return "already_sent"  # job:<id> is the shared key; old watch:/fresh: keys still count
+    if key.startswith("job:"):
+        from careeros.high_odds import DONE_STATUSES
+
+        # status.json, not list_jobs(): skipped jobs move to the tracker's Skipped sheet
+        if Store(s).get_status(key[4:]) in DONE_STATUSES:
+            return "job_done"
     try:
-        (sender or smtp_send)(c, f"Urgent: {subject}", body, (keychain or keychain_password)(c["email"]))
+        (sender or smtp_send)(c, f"{JOBS} \u00b7 Urgent: {subject}", body, (keychain or keychain_password)(c["email"]),
+                              html=html or urgent_html(subject, body))
         _save(s, urgent=[*(_state(s).get("urgent") or []), key])
+    except Exception as e:  # noqa: BLE001
+        return f"error: {type(e).__name__}: {e}"[:200]
+    return "sent"
+
+
+
+URGENT_HEADERS = {"Importance": "high", "X-Priority": "1"}
+
+
+def stall_email(s: Settings, title: str, body: str, *, sender: Callable[..., None] | None = None,
+                keychain: Callable[[str], str] | None = None) -> str:
+    """Urgent email to self that the scheduled pipeline stalled (runs/guard.py throttles it per cause). Subject
+    "URGENT: career-os stalled: <title>", high-importance headers. Callers put only the cause and the one fix in it:
+    no job titles, companies, counts or other personal data. Returns sent | disabled | no_email | error: ..."""
+    c = config(s)
+    if not c["enabled"]:
+        return "disabled"
+    if not c["email"]:
+        return "no_email"
+    try:
+        (sender or smtp_send)(c, f"URGENT: career-os stalled: {title}", body, (keychain or keychain_password)(c["email"]),
+                              headers=URGENT_HEADERS)
     except Exception as e:  # noqa: BLE001
         return f"error: {type(e).__name__}: {e}"[:200]
     return "sent"

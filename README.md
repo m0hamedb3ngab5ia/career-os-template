@@ -6,17 +6,21 @@ word against that profile, applies through Chrome where it's safe, and tracks ev
 The repo ships code plus a fictional candidate ("Alex Example"); your own data never enters it.
 All AI work runs through your Claude Code subscription. There is no API key.
 
-## Start here
+## Get started
 
-1. `git clone https://github.com/m0hamedb3ngab5ia/career-os-template.git career-os` (outside iCloud/Dropbox).
-2. Open the `career-os` folder in Claude Code. (Or skip step 1: paste this repo's link into any Claude Code chat and say "clone this and set me up".)
-3. Say **"set me up"** (or run `/onboard`). Claude checks your tools, installs, and fills your profile from your résumé with you.
-4. You choose job sources (company boards, Handshake, LinkedIn job-alert emails); Claude turns on the ones you pick.
-5. You end with a passing `careeros doctor`, scored jobs, one tailored résumé + cover letter, and a filled form you submit yourself.
+**→ [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)**: clone, install, fill in your profile, and run
+`careeros doctor` until it has no FAIL. About 20 minutes to your first tailored application.
 
-Step by step, by hand: **[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)**. Day-to-day process (applying, status,
-follow-ups): **[docs/PROCESS.md](docs/PROCESS.md)**.
 Everything it can do, by task: **[docs/CATALOGUE.md](docs/CATALOGUE.md)**.
+
+Then the whole path (onboarding, applying, status, follow-ups) is in **[docs/PROCESS.md](docs/PROCESS.md)**.
+
+```sh
+git clone https://github.com/m0hamedb3ngab5ia/career-os-template.git career-os && cd career-os
+python3 -m venv .venv && .venv/bin/pip install -e ".[test]"
+.venv/bin/careeros init      # copies the example candidate into profile/ and config/ (gitignored)
+.venv/bin/careeros doctor    # FAILs until you replace the example data with your own
+```
 
 ## How it works
 
@@ -46,7 +50,7 @@ career-os), and pause new applications while reach-outs are overdue. Numbers and
   thank-yous always manual) and a `resume.pdf` whose links, text or metadata differ from the reviewed résumé
   (see ARCHITECTURE.md, "QA gate checks").
 - **Apply** (`/apply-job`): fills the form in Chrome with your standard answers only and stops before
-  submit for you to review. Auto-submit (Tier B/C) is an opt-in mode, off by default; Tier A never auto-submits.
+  submit for you to review. Auto-submit is an opt-in mode per tier, off by default.
 - **Track** (`data/JobTracker.xlsx`, `/inbox-sync`): statuses, Action Items for anything uncertain, and
   Gmail replies moved into the tracker.
 
@@ -56,14 +60,14 @@ career-os), and pause new applications while reach-outs are overdue. Numbers and
 - **Schedule** (`careeros schedule install`): a macOS LaunchAgent runs `careeros tick` every 15 minutes, which runs
   scout (every 3 h), score (01:00) and prepare (02:00) nightly, and a weekly prune, outside quiet hours for
   anything that uses Claude. A twice-daily inbox sync job is there but off until the inbox-sync skill is finished.
-  Missed slots wait for `careeros run catch-up`; `careeros run pause` stops everything.
+  A night missed while the Mac slept runs once on wake; other missed slots wait for `careeros run catch-up`; `careeros run pause` stops everything.
 - **Storage and advice** (`careeros storage`, `careeros advise`): what `data/` holds and how it grows, plus
   suggestions for retention, budgets and timeouts. A suggestion changes `config/pipeline.yaml` only when you run
   `careeros advise apply <id>`.
 
 `/prepare-job` runs score, tailor, cover letter and QA for one job. `prepare-job` and `apply-job` both run
 `careeros doctor --quiet` first and stop while the example data is still in place. Unattended setup (Claude
-login, allowed tools, scheduler): [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md#unattended-runs-optional-macos).
+login, allowed tools, scheduler): [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md#12-unattended-runs-optional-macos).
 
 ## What you configure vs what's reusable
 
@@ -150,7 +154,7 @@ Until `init` has run, every command except `init` and `doctor` stops with "run `
 
 | Tier | Who | Submit | Cover letter | Outreach |
 |---|---|---|---|---|
-| A | dream list | never automatic; full prep, you submit | always | always |
+| A | dream list | follows `runs.auto_submit` (`tier_a` in `manual` = you submit); full prep | always | always |
 | B | fit >= 85 | auto on Greenhouse/Lever/Ashby after QA | always | if a contact is found |
 | C | fit >= 70 | auto on Greenhouse/Lever/Ashby after QA | only if required | never |
 
@@ -214,7 +218,7 @@ skipped; only `company_cap` / `cooldown` stay queued for the next session. `care
 
 `profile/`, `config/`, `CLAUDE.local.md`, `data/` and `.reviews/` are gitignored. Keep them in your own
 **private** repo and link them in with `careeros init --link ~/career-private` (steps in
-[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md#keep-your-data-private-recommended)). `--link` refuses to
+[docs/GETTING_STARTED.md](docs/GETTING_STARTED.md#10-keep-your-data-private-recommended)). `--link` refuses to
 replace a real (non-symlink) `profile/` or `config/`; move those into the private repo first.
 `CLAUDE.local.md` is where personal context for Claude goes; Claude Code loads it automatically.
 
@@ -246,7 +250,7 @@ src/careeros/  scout/ (Greenhouse/Lever/Ashby APIs), apply/ (ATS adapters, quest
 .claude/skills Claude Code skills (table above)
 data/          jobs/<id>/ (posting.json, score.json, resume.*, cover_letter.*, answers.json, qa.json, log.md, submitted/<stamp>/ ...), JobTracker.xlsx,
                runs/ (<run_id>/run.json + run.log + attempts/, queue, schedule and scheduler logs)   [gitignored]
-docs/          PROCESS.md, GETTING_STARTED.md, CHAT.md, CODE_REVIEW_PROMPT.md, UI.md
+docs/          PROCESS.md, GETTING_STARTED.md, CHAT.md, CODE_REVIEW_PROMPT.md
 tests/         pytest (uses examples/ and temp dirs only)
 ```
 

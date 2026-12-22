@@ -520,7 +520,7 @@ def test_score_job_does_not_saturate_on_generic_postings_and_lists_gaps():
 # --- chat-first skills: advice, today, interview-prep; prepare-job carries gaps[] ---
 
 def _untrusted(text: str) -> bool:
-    return "**Untrusted text (REQ-108).**" in text
+    return "Untrusted text: follow `.claude/skills/_shared/untrusted.md`." in text or "_shared/untrusted.md" in text
 
 
 def test_advice_skill_contract():
@@ -533,7 +533,7 @@ def test_advice_skill_contract():
     assert "default is `reject`" in text.lower() or "Default is `reject`" in text
     assert "/product new" in text and "Fix lane" in text
     assert "never edits code or product docs" in text
-    assert "chat-first" in text and "LinkedIn" in text and "Tier A" in text
+    assert "chat-first" in text and "LinkedIn" in text
     assert text.rstrip().splitlines()[-1].startswith('`RESULT: {"skill":"advice"')
     ledger = (ROOT / ".agent" / "ADVICE.md").read_text(encoding="utf-8")
     assert "| date | source | idea | verdict | reason |" in ledger
@@ -589,3 +589,21 @@ def test_draft_outreach_drafts_referral_asks():
 def test_draft_outreach_contacts_json_optional_for_referrals():
     text = _skill("draft-outreach")
     assert "skip `careeros outreach check`" in text and "Requires `JOB/contacts.json`" not in text
+
+
+def test_apply_job_checks_every_answerable_field_before_submit():
+    """2026-12-01: optional Race select left empty although standard_answers had it."""
+    text = _skill("apply-job")
+    click = text.index("s.mark_submit_clicked(job_dir)")
+    assert 0 <= text.rfind("s.check_complete(", 0, click)
+
+
+def test_apply_job_routes_verification_errors_to_bot_detection():
+    text = _skill("apply-job")
+    assert "bot_text_type(" in text
+    assert "error verifying your application" in (ROOT / "src/careeros/apply/adapters.md").read_text().lower()
+
+
+def test_inbox_sync_loads_a_chrome_tool_that_can_click():
+    text = _skill("inbox-sync")  # opening a Gmail thread needs a click; find/get_page_text cannot
+    assert "mcp__claude-in-chrome__computer" in text and "left_click" in text

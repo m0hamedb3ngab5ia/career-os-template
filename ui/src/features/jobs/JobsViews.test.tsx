@@ -29,10 +29,10 @@ beforeEach(() => vi.stubGlobal("scrollTo", vi.fn()));
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Jobs tabs and List view", () => {
-  it("shows Recommended / Saved / Applied with counts and lists cards by default", async () => {
+  it("shows Recommended / Applied with counts and lists cards by default", async () => {
     const { api } = setup("/jobs");
     expect(await screen.findByRole("tab", { name: "Recommended (59)" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Saved (3)" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /^Saved/ })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Applied (41)" })).toBeInTheDocument();
     expect(api.callsTo("GET /api/jobs")[0]!.search.get("tab")).toBe("recommended");
     const card = (await screen.findByRole("link", { name: /Acme/ })).closest("li")!;
@@ -62,13 +62,13 @@ describe("Jobs tabs and List view", () => {
     expect(screen.queryByRole("radio", { name: "Board" })).not.toBeInTheDocument();
   });
 
-  it("marks a Needs-you job and a Saved job with words, not colour alone", async () => {
-    setup("/jobs?tab=saved");
+  it("marks a Needs-you job with words, not colour alone", async () => {
+    setup("/jobs?tab=inprogress");
     const needs = (await screen.findByRole("link", { name: /Cobalt/ })).closest("li")!;
     expect(within(needs).getByText("Needs you")).toBeInTheDocument();
     expect(needs).toHaveAttribute("data-needs-you", "true");
-    const saved = screen.getByRole("link", { name: /Borealis/ }).closest("li")!;
-    expect(saved).not.toHaveAttribute("data-needs-you");
+    const plain = screen.getByRole("link", { name: /Borealis/ }).closest("li")!;
+    expect(plain).not.toHaveAttribute("data-needs-you");
   });
 
 });

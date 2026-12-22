@@ -14,7 +14,7 @@ from typing import Any
 
 from careeros.markup import strip_bold
 from careeros.match import _hit, _json
-from careeros.qa import PLACEHOLDER_RE, _skill_hit
+from careeros.qa import PLACEHOLDER_RE, _skill_hit, bullet_group
 
 W_REQUIRED, W_PREFERRED, W_MENTIONED = 3.0, 1.0, 0.5  # mentioned = listed skill the posting names, not in score.json
 W_STACK = 0.1  # entry stack names the keyword but the bullet does not: tie-break only, never coverage
@@ -112,7 +112,7 @@ def pick(settings: Any, job_dir: Path, max_bullets: int = MAX_BULLETS, max_words
     for e in profile.get("experience") or []:
         if not isinstance(e, dict):
             continue
-        n = sum(1 for b in e.get("bullets") or [] if b.get("id") in idx)
+        n = len({bullet_group(b) or b["id"] for b in e.get("bullets") or [] if b.get("id") in idx})  # one per group
         (exp if n >= MIN_EXPERIENCE else skipped).append(e) if n else skipped.append(e)
     skipped = [{"id": e.get("id"), "reason": "fewer than 2 eligible bullets"} for e in skipped]
     exp.sort(key=_sort_start, reverse=True)
@@ -140,6 +140,7 @@ def pick(settings: Any, job_dir: Path, max_bullets: int = MAX_BULLETS, max_words
     entries = [(("experience"), e) for e in exp] + [("projects", p) for p in projs]
     chosen: dict[str, list[str]] = {e["id"]: [] for _, e in entries}
     covered: dict[str, str] = {}  # keyword -> first bullet id covering it
+    groups: set[str] = set()  # master.yaml `group:` already on the page (same work, QA same_work)
 
     def gain(bid: str) -> float:
         b = idx[bid]["bullet"]
@@ -153,11 +154,14 @@ def pick(settings: Any, job_dir: Path, max_bullets: int = MAX_BULLETS, max_words
 
     def take(e: dict[str, Any], bid: str) -> None:
         chosen[e["id"]].append(bid)
+        if g := bullet_group(idx[bid]["bullet"]):
+            groups.add(g)
         for k in cover[bid]:
             covered.setdefault(k, bid)
 
     def left(e: dict[str, Any]) -> list[str]:
-        return [b["id"] for b in e.get("bullets") or [] if b.get("id") in idx and b["id"] not in chosen[e["id"]]]
+        return [b["id"] for b in e.get("bullets") or [] if b.get("id") in idx and b["id"] not in chosen[e["id"]]
+                and bullet_group(b) not in groups]
 
     # pass 1: pins, a project's lead (first eligible) bullet, then minimums by best gain
     for sec, e in entries:

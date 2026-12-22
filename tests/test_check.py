@@ -90,7 +90,6 @@ def test_e2e_010_01_best_above_threshold_prepare_once(s: Settings):
     g = st["resumes"][0]["groups"]  # "Why this score": matched / missing, required vs preferred
     assert set(g["required"]["hit"]) >= {"Python", "Kubernetes"} and g["required"]["missing"] == []
     assert "Python" in st["resumes"][1]["groups"]["required"]["hit"] and st["resumes"][1]["groups"]["required"]["missing"]
-    assert not Store(s).is_selected(jid)  # Cancel = job kept, unticked: nothing to undo
     calls = []
     assert check.tailor(s, jid, lambda f: calls.append(1) or "r1") == "r1"  # REQ-114 Prepare application above threshold
     assert check.state(s, jid)["stage"] == "ready"
@@ -227,7 +226,6 @@ def test_runner_holds_below_threshold_save_until_keep(s: Settings, capsys):
     (jd / "score.json").write_text(json.dumps({"required_skills": REQ, "decision": "prepare", "fit": 60,
                                                "category": "swe_backend", "tier": "C"}))
     Store(s).set_status(jid, "scored", "test")
-    Store(s).set_selected([jid], True)
 
     def invoke(cmd, cwd, env, timeout_s, stream_path):
         Path(stream_path).write_text("{}")

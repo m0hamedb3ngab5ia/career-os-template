@@ -31,3 +31,11 @@ def test_real_apply_command_loads_claude_in_chrome(tmp_path):
     r = parse_stream(out.splitlines())
     assert r.saw_init, f"no init event; stdout head: {out[:300]}"
     assert chrome_connected(r), f"claude-in-chrome not connected at startup: {r.mcp_status}"
+
+
+def test_real_lean_score_command_starts_and_ends_with_a_result(tmp_path):
+    cmd = build_command(RunsConfig(models={"score": "sonnet"}), "No job today. Reply with: RESULT: {}", kind="score",
+                        lean="SHARED-TEXT")
+    r = parse_stream(subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True, timeout=180,
+                                    env={**os.environ, "HOME": REAL_HOME}).stdout.splitlines())
+    assert r.saw_init and r.saw_result and not r.is_error and "RESULT:" in r.result_text

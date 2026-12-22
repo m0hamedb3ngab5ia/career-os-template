@@ -21,7 +21,7 @@
 # Add a company = one line. Unknown slug? scout reports it as a 404 "bad slug".
 # ==================================================================================================
 
-dream_list:            # INSERT: replace Example Company with your dream companies, one per line, e.g. - Figma. Tier A: full prep, you submit, outreach prioritized
+dream_list:            # INSERT: replace Example Company with your dream companies, one per line, e.g. - Figma. Tier A: full prep, outreach prioritized; submit follows runs.auto_submit
   - Example Company      # INSERT: your dream company (replace this line)
 
 already_applied: []    # INSERT: past applications, e.g. [{company: Acme, role: Software Engineer, date: 2026-07}]; skipped unless 90 days passed
@@ -41,6 +41,7 @@ company_domains: {}    # e.g. {"Two Sigma": twosigma.com, "Example Corp": [examp
 # one. aliases = other names the same employer posts under. Checked by `careeros company gate`.
 # company_caps:
 #   Example Corp: {max: 3, window_days: 30, aliases: [Example Labs]}
+#   Other Corp: {max: 3, cooldown_days: 0}   # cooldown_days overrides targets.yaml volume.same_company_cooldown_days (0 = none)
 
 # How much a referral helps at a company (yield model): weak | normal | strong, default normal. Prepare runs
 # rank a job up when your imported LinkedIn network has a connection there; weak scales that boost by 0.3,

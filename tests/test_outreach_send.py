@@ -10,6 +10,7 @@ from careeros import outreach_send as o
 pytestmark = pytest.mark.unit
 D = {"contact": "Sam Lee", "role": "hiring_manager", "to": "sam@x.com", "to_confidence": "medium", "qa_pass": True,
      "email": {"subject": "Hi Sam", "body": "Hi Sam,\n\nAsk.\n\nThank you,\nAlex"}}
+V = {**D, "to_confidence": "verified"}  # an address from a real source: passes the verified-address gate
 
 
 def test_message_attaches_the_resume(tmp_path):
@@ -113,7 +114,7 @@ def test_cli_panel_saves_each_gmail_draft_and_stops_cleanly_on_failure(settings,
     import json
 
     from careeros import cli
-    jd = _job(settings, [dict(D), {**D, "contact": "Kim Park", "to": "kim@x.com"}])
+    jd = _job(settings, [dict(V), {**V, "contact": "Kim Park", "to": "kim@x.com"}])
     monkeypatch.setattr(cli, "_settings", lambda a: settings)
     monkeypatch.setattr(cli, "_outreach_ctx", lambda s: ("me@x.com", "pw", "Alex"))
     calls = []
@@ -134,7 +135,7 @@ def test_cli_missing_app_password_is_a_clean_error(settings, monkeypatch, capsys
     import argparse
 
     from careeros import cli, notify
-    _job(settings, [dict(D)])
+    _job(settings, [dict(V)])
     monkeypatch.setattr(cli, "_settings", lambda a: settings)
     monkeypatch.setattr(notify, "config", lambda s: {"email": "me@x.com"})
     monkeypatch.setattr(notify, "keychain_password", lambda e: (_ for _ in ()).throw(notify.NotifyError("no app password")))
@@ -181,7 +182,7 @@ def test_cli_panel_skips_gmail_for_a_draft_that_failed_qa(settings, monkeypatch)
     import argparse
 
     from careeros import cli
-    _job(settings, [{**D, "qa_pass": False}, {**D, "contact": "Kim Park", "to": "kim@x.com"}])
+    _job(settings, [{**V, "qa_pass": False}, {**V, "contact": "Kim Park", "to": "kim@x.com"}])
     monkeypatch.setattr(cli, "_settings", lambda a: settings)
     monkeypatch.setattr(cli, "_outreach_ctx", lambda s: ("me@x.com", "pw", "Alex"))
     made = []
@@ -321,3 +322,160 @@ def test_second_followup_refused_when_off_and_due_from_config():
     assert o.followup_due(d, "14d", second_after_days=10) == date(2026, 11, 20)
     assert o.followup_check(d, "14d", second_after_days=10, today=date(2026, 11, 20)) == []
     assert o.followup_due(SENT, "7d") == date(2026, 11, 12)  # 2 days after the send by default
+
+
+def _draft(**kw):
+    return {**D, "to": "sam.lee@x.com", **kw}
+
+
+def test_verified_gate_allows_a_deliverable_guess_once_and_caches_the_verdict():
+    calls = []
+    d = _draft()
+    assert o.require_verified(d, lambda a: calls.append(a) or "valid") == "hunter"
+    assert d["verified_to"] == "sam.lee@x.com" and d["hunter_checked"] == {"sam.lee@x.com": "valid"}
+    assert o.require_verified(d, lambda a: calls.append(a) or "valid") == "hunter"
+    assert calls == ["sam.lee@x.com"]  # one credit, never twice
+
+
+def test_verified_gate_holds_an_unverified_guess_with_a_linkedin_fallback():
+    d = _draft()
+    with pytest.raises(o.SendError, match="LinkedIn"):
+        o.require_verified(d, lambda a: "accept_all")
+    assert d["hold"] is True and d["linkedin_fallback"] is True and "unverified guess" in d["hold_reason"]
+    assert o.mail_link(d) is None
+
+
+def test_verified_gate_holds_a_dead_address_and_never_rechecks_it():
+    calls = []
+    d = _draft()
+    for _ in range(2):
+        with pytest.raises(o.SendError, match="held"):
+            o.require_verified(d, lambda a: calls.append(a) or "invalid")
+    assert calls == ["sam.lee@x.com"] and "undeliverable" in d["hold_reason"]
+
+
+def test_verified_gate_holds_when_hunter_is_unavailable_and_asks_again_later():
+    d = _draft()
+    with pytest.raises(o.SendError, match="held"):
+        o.require_verified(d, lambda a: None)
+    assert d["hold"] and "hunter_checked" in d and d["hunter_checked"] == {}
+    assert o.require_verified(d, lambda a: "valid") == "hunter" and "hold" not in d  # its own hold clears
+
+
+def test_verified_gate_allows_a_delivered_pattern_and_a_real_source_without_hunter():
+    nope = lambda a: pytest.fail("spent a credit")  # noqa: E731
+    assert o.require_verified(_draft(), nope, pattern="{first}.{last}", learned_works="{first}.{last}") == "delivered pattern"
+    assert o.require_verified(_draft(), nope, trusted=True) == "source"
+    with pytest.raises(o.SendError):
+        o.require_verified(_draft(), lambda a: None, pattern="{f}{last}", learned_works="{first}.{last}")
+
+
+def test_verified_gate_keeps_someone_elses_hold():
+    d = _draft(hold=True, hold_reason="mailbox inactive")
+    assert o.require_verified(d, lambda a: "valid") == "hunter" and d["hold"] is True
+
+
+def _cli_env(settings, monkeypatch, key=True):
+    from careeros import cli, credentials
+    monkeypatch.setattr(cli, "_settings", lambda a: settings)
+    monkeypatch.setattr(cli, "_outreach_ctx", lambda s: ("me@x.com", "pw", "Alex"))
+    monkeypatch.setattr(credentials, "get_credential", lambda s, site: {"password": "KEY"} if key else {})
+    return cli
+
+
+def test_cli_send_holds_a_dead_address_and_falls_back_to_linkedin(settings, monkeypatch, capsys):
+    import argparse
+    import json
+
+    from careeros import email_guess
+    jd = _job(settings, [dict(D)])
+    cli = _cli_env(settings, monkeypatch)
+    monkeypatch.setattr(email_guess, "hunter_verify", lambda k, a: "invalid")
+    monkeypatch.setattr(o, "send_now", lambda *a, **k: pytest.fail("sent to an address Hunter called undeliverable"))
+    assert cli.cmd_outreach_send(argparse.Namespace(job_id="j9", contact="Sam Lee", yes=True)) == 1
+    assert "undeliverable" in capsys.readouterr().err
+    d = json.loads((jd / "outreach.json").read_text())["drafts"][0]
+    assert d["hold"] and d["linkedin_fallback"] and not d.get("sent")
+
+
+def test_cli_send_holds_an_unverified_guess_without_a_hunter_key(settings, monkeypatch, capsys):
+    import argparse
+    import json
+
+    from careeros import email_guess
+    jd = _job(settings, [dict(D)])
+    cli = _cli_env(settings, monkeypatch, key=False)
+    monkeypatch.setattr(email_guess, "hunter_verify", lambda k, a: pytest.fail("called Hunter without a key"))
+    monkeypatch.setattr(o, "send_now", lambda *a, **k: pytest.fail("sent a guess"))
+    assert cli.cmd_outreach_send(argparse.Namespace(job_id="j9", contact="Sam Lee", yes=True)) == 1
+    assert "unverified guess" in capsys.readouterr().err
+    assert json.loads((jd / "outreach.json").read_text())["drafts"][0]["linkedin_fallback"] is True
+
+
+def test_cli_send_allows_a_pattern_that_already_delivered_without_spending_a_credit(settings, monkeypatch):
+    import argparse
+    import json
+
+    from careeros import email_guess
+    jd = _job(settings, [{**D, "to": "sam.lee@x.com"}])
+    email_guess.record_email_result(jd.parent.parent / "email_patterns.json", "kim.park@x.com", "Kim Park", ok=True)
+    cli = _cli_env(settings, monkeypatch)
+    monkeypatch.setattr(email_guess, "hunter_verify", lambda k, a: pytest.fail("spent a credit"))
+    sent = []
+    monkeypatch.setattr(o, "send_now", lambda *a, **k: sent.append(1))
+    assert cli.cmd_outreach_send(argparse.Namespace(job_id="j9", contact="Sam Lee", yes=True)) == 0 and sent
+    assert "hold" not in json.loads((jd / "outreach.json").read_text())["drafts"][0]
+
+
+def test_cli_send_allows_a_hunter_sourced_address_without_verifying(settings, monkeypatch):
+    import argparse
+    import json
+
+    from careeros import email_guess
+    jd = _job(settings, [dict(D)])
+    (jd / "contacts.json").write_text(json.dumps({"contacts": [
+        {"name": "Sam Lee", "email": "sam@x.com", "email_confidence": "medium", "email_source": "hunter.io"}]}))
+    cli = _cli_env(settings, monkeypatch)
+    monkeypatch.setattr(email_guess, "hunter_verify", lambda k, a: pytest.fail("spent a credit"))
+    sent = []
+    monkeypatch.setattr(o, "send_now", lambda *a, **k: sent.append(1))
+    assert cli.cmd_outreach_send(argparse.Namespace(job_id="j9", contact="Sam Lee", yes=True)) == 0 and sent
+
+
+@pytest.mark.parametrize("contacts", ["[]", "null", '{"contacts": ["x", null]}', '{"contacts": {"a": 1}}'])
+def test_cli_send_survives_a_malformed_contacts_file(settings, monkeypatch, capsys, contacts):
+    import argparse
+
+    from careeros import cli, credentials, email_guess
+    jd = _job(settings, [dict(D)])
+    (jd / "contacts.json").write_text(contacts)
+    monkeypatch.setattr(cli, "_settings", lambda a: settings)
+    monkeypatch.setattr(cli, "_outreach_ctx", lambda s: ("me@x.com", "pw", "Alex"))
+    monkeypatch.setattr(credentials, "get_credential", lambda s, site: {"password": "KEY"})
+    monkeypatch.setattr(email_guess, "hunter_verify", lambda k, a: "valid")
+    sent = []
+    real = o.send_now
+    monkeypatch.setattr(o, "send_now", lambda *a, **k: real(*a, **{**k, "smtp": lambda *x: sent.append(1)}))
+    assert cli.cmd_outreach_send(argparse.Namespace(job_id="j9", contact="Sam Lee", yes=True)) == 0 and sent
+
+
+def test_cli_send_keeps_the_hunter_result_when_smtp_fails(settings, monkeypatch):
+    """A Gmail failure after a paid check must not cost another check on the retry."""
+    import argparse
+    import json
+
+    from careeros import cli, credentials, email_guess
+    jd = _job(settings, [dict(D)])
+    monkeypatch.setattr(cli, "_settings", lambda a: settings)
+    monkeypatch.setattr(cli, "_outreach_ctx", lambda s: ("me@x.com", "pw", "Alex"))
+    monkeypatch.setattr(credentials, "get_credential", lambda s, site: {"password": "KEY"})
+    calls = []
+    monkeypatch.setattr(email_guess, "hunter_verify", lambda k, a: calls.append(a) or "valid")
+
+    def down(*a):
+        raise OSError("smtp down")
+    real = o.send_now
+    monkeypatch.setattr(o, "send_now", lambda *a, **k: real(*a, **{**k, "smtp": down}))
+    ns = argparse.Namespace(job_id="j9", contact="Sam Lee", yes=True)
+    assert cli.cmd_outreach_send(ns) == 1 and cli.cmd_outreach_send(ns) == 1
+    assert calls == ["sam@x.com"] and json.loads((jd / "outreach.json").read_text())["drafts"][0]["verified_to"] == "sam@x.com"

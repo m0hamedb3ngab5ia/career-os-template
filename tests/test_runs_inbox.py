@@ -22,7 +22,8 @@ NOW = datetime(2026, 9, 27, 8, 5, tzinfo=timezone.utc)
 
 def init(status="connected"):
     return json.dumps({"type": "system", "subtype": "init", "session_id": "s1",
-                       "mcp_servers": [{"name": "claude.ai Gmail", "status": status}]})
+                       "mcp_servers": [{"name": "claude.ai Gmail", "status": status},
+                                       {"name": "claude-in-chrome", "status": "connected"}]})
 
 
 def result(res: dict):
@@ -67,6 +68,12 @@ def test_gmail_needing_auth_stops_with_auth_required(settings):
 def test_skill_reporting_gmail_unavailable_is_auth_required(settings):
     rec = go(settings, Fake([init(), result({"skill": "inbox-sync", "error": "gmail_mcp_unavailable"})]))
     assert rec["stop_reason"] == "auth_required"
+
+
+@pytest.mark.parametrize("err", ["chrome_not_connected", "gmail_signed_out"])
+def test_skill_reporting_no_chrome_or_signed_out_gmail_is_auth_required(settings, err):
+    rec = go(settings, Fake([init(), result({"skill": "inbox-sync", "error": err})]))
+    assert rec["stop_reason"] == "auth_required" and ("Chrome" in rec["detail"] or "Gmail" in rec["detail"])
 
 
 def test_other_failure_is_an_error_stop(settings):

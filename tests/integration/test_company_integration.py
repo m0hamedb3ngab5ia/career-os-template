@@ -44,7 +44,7 @@ def _job(store: Store, pid: str, title: str, company: str = "Acme", fit: int = 8
     store._write(p.job_id, "score.json", {"job_id": p.job_id, "category": category, "fit": fit, "tier": "C",
                                           "decision": decision, "skip_reason": skip_reason})
     if status:
-        store.set_status(p.job_id, status, "test")
+        store.set_status(p.job_id, status, f"{skip_reason}: test" if skip_reason else "test")
     return p.job_id
 
 
@@ -292,3 +292,18 @@ def test_retention_stubbed_deferred_job_is_not_requeued(temp_root: Path, home: P
     assert store.get_status(old) == "skipped"
     r = _cli(temp_root, home, "company", "gate", fresh, "--json")
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_company_cooldown_days_from_config_lets_gate_through(temp_root: Path, home: Path):
+    store = Store(Settings.load(temp_root))
+    old = _job(store, "1", "Backend Engineer")
+    _applied(temp_root, store, old, days_ago=120, status="rejected")
+    waits = _job(store, "2", "Platform Engineer", fit=90, category="swe_platform")
+    assert _cli(temp_root, home, "company", "gate", waits, "--json").returncode == 3
+    path = temp_root / "config" / "companies.yaml"
+    data = yaml.safe_load(path.read_text())
+    data["company_caps"] = {"Acme": {"cooldown_days": 0}}
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    r = _cli(temp_root, home, "company", "gate", waits, "--json")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert json.loads(r.stdout)["reason"] == "ok"

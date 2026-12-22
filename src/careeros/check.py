@@ -121,7 +121,7 @@ def holds_save(settings: Any, jd: Path) -> bool:
 
 
 def _not_preparable(settings: Any, job_id: str, jd: Path) -> str | None:
-    """Why an unforced `run prepare --job` would refuse this job (runner eligibility, as if ticked), else None:
+    """Why an unforced `run prepare --job` would refuse this job (runner eligibility), else None:
     flagged, score decision not prepare, or already prepared/queued (a rerun would overwrite its artifacts)."""
     from careeros import untrusted
     from careeros.runs.runner import eligibility

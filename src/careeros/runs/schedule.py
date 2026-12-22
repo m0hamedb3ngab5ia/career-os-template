@@ -15,6 +15,8 @@ last tick, else now, and it runs once for the latest slot after that point.
                and more than missed_after_minutes late: it does NOT run. With `missed_runs: ask` every missed
                slot collapses into ONE pending catch-up record the candidate starts with `careeros run catch-up`;
                with `missed_runs: skip` missed slots are only recorded (no catch-up prompt)
+               Exception: a score, prepare or apply slot missed at most WAKE_CATCH_UP_HOURS ago runs (or waits
+               quiet hours) once, without anyone asking
 - skip_paused  due while runs are paused (`careeros run pause`): skipped, not stored up for later
 - disabled     `enabled: false`
 
@@ -31,8 +33,8 @@ from typing import Any
 
 from careeros.config import ConfigError
 
-JOB_KINDS = ("scout", "scout_targets", "inbox_sync", "score", "prepare", "prune")
-CLAUDE_KINDS = ("inbox_sync", "score", "prepare")
+JOB_KINDS = ("scout", "scout_targets", "inbox_sync", "score", "prepare", "apply", "prune")
+CLAUDE_KINDS = ("inbox_sync", "score", "prepare", "apply")
 SCHEDULE_KEYS = ("tick_minutes", "timezone", "quiet_hours", "missed_after_minutes", "missed_runs", "scout_quiet_hours",
                  "jobs", "launchd_label")
 MISSED_RUNS = ("ask", "skip")   # ask (Recommended): one catch-up prompt; skip: drop missed slots
@@ -40,16 +42,25 @@ JOB_KEYS = ("enabled", "every_hours", "every_days", "at", "preset", "mcp_servers
 DEFAULT_JOBS: dict[str, dict[str, Any]] = {
     "scout": {"every_hours": 3},
     "scout_targets": {"every_hours": 1},   # freshness first: only watched companies' boards (dream_list, watch: true)
-    # Off until the inbox-sync skill is finished. Needs the Gmail MCP logged in: a run whose init event reports it
-    # needs auth (or whose skill says gmail_mcp_unavailable) stops with auth_required.
-    "inbox_sync": {"at": ["08:00", "18:00"], "enabled": False, "mcp_servers": ["gmail"],
+    # Reads Gmail through Claude in Chrome (`--chrome`, KIND_FLAGS; Chrome not connected at startup = auth_required).
+    # The Gmail MCP tools stay allowed in case they load, but the connector is never required.
+    "inbox_sync": {"at": ["08:00", "18:00"], "enabled": False, "mcp_servers": [],
                    "allowed_tools_extra": ["ToolSearch", "mcp__claude_ai_Gmail__search_threads",
                                            "mcp__claude_ai_Gmail__get_thread"]},
     "score": {"at": ["01:00"]},
     "prepare": {"at": ["02:00"]},
+    # Passive applying: today's remaining cap of ready jobs as one batch to submit (`runs.auto_submit` decides
+    # each submit; Tier A, essays and anything QA or safety flags stay staged). Off until the user turns it on.
+    "apply": {"at": ["03:00"], "enabled": False},
     "prune": {"every_days": 7},
 }
 DEFAULT_QUIET = ("09:00", "18:00")
+# Catch-up on wake (2026-12-15: the Mac slept 01:04-23:01 and every apply slot was lost; 2026-12-19: score and prepare
+# too, a night waiting for a manual catch-up was a night lost): a time-of-day slot missed while asleep, at most this
+# many hours ago, runs once on the first tick after wake, like the slot itself (quiet hours, pause and submit rules
+# unchanged). Older misses stay `missed` (logged, catch-up prompt). 24 h = last night, whenever the Mac wakes.
+WAKE_CATCH_UP_HOURS = {"score": 24, "prepare": 24, "apply": 12}
+WOKE = "catch-up on wake"
 DEFAULT_LABEL = "com.careeros.tick"
 _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 WHERE = "config/pipeline.yaml: schedule"
@@ -310,14 +321,17 @@ def plan_tick(cfg: ScheduleConfig, state: dict[str, Any], now: datetime, paused:
                 continue
             eff = effective_due(cfg, job, due)
             n_slots = int(math.floor((now - eff) / every)) + 1
-        if asleep and eff < now - miss:
+        woke = (asleep and eff < now - miss and bool(job.at) and not paused
+                and now - due <= timedelta(hours=WAKE_CATCH_UP_HOURS.get(kind, 0)))
+        if asleep and eff < now - miss and not woke:
             out.append(Decision(kind, "missed", eff, n_slots, f"{n_slots} slot(s) since {eff.isoformat()}"))
         elif paused:
             out.append(Decision(kind, "skip_paused", eff))
         elif job.quiet and in_quiet(_local(now, cfg.tz).timetz().replace(tzinfo=None), cfg.quiet_start, cfg.quiet_end):
             out.append(Decision(kind, "wait_quiet", eff, detail=f"quiet hours until {eff.isoformat()}"))
         else:
-            out.append(Decision(kind, "run", eff))
+            out.append(Decision(kind, "run", eff, detail=f"{WOKE}: slot {due.isoformat()} missed while asleep"
+                                if woke else ""))
     return out
 
 

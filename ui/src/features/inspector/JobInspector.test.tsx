@@ -63,7 +63,6 @@ describe("JobInspector", () => {
     for (const [state, text] of [
       [pipe({ auto_submit: false }), "You’ll submit it yourself."],
       [pipe({ auto_submit: true }), "The next apply run may submit it automatically (auto-submit is on for this tier)."],
-      [pipe({ auto_submit: true, note: "Tier A: the run fills and stages the form; you review and submit." }), "You’ll submit it yourself."],
     ] as const) {
       const calls = mockApi({ ...defaultRoutes(), "GET /api/jobs/j1": detail({ qa: { pass: true } }), "GET /api/jobs/j1/pipeline": state });
       void calls;
@@ -73,9 +72,9 @@ describe("JobInspector", () => {
     }
   });
 
-  it("never promises auto-submit for a Tier A job", async () => {
+  it("says Tier A is staged only when the policy verdict says so", async () => {
     const base = detail({ qa: { pass: true } });
-    mockApi({ ...defaultRoutes(), "GET /api/jobs/j1": { ...base, job: { ...base.job, tier: "A" } }, "GET /api/jobs/j1/pipeline": { auto_submit: true, note: null } });
+    mockApi({ ...defaultRoutes(), "GET /api/jobs/j1": { ...base, job: { ...base.job, tier: "A" } }, "GET /api/jobs/j1/pipeline": { auto_submit: false, note: null } });
     renderWithApp(<JobInspector />, { path: "/?job=j1" });
     expect(await screen.findByText("You’ll submit it yourself.")).toBeInTheDocument();
   });
@@ -85,10 +84,10 @@ describe("JobInspector", () => {
     expect(await screen.findByText("Approve marks it ready for the next apply run.")).toBeInTheDocument();
   });
 
-  it("Approve marks it queued and ticked, never submits", async () => {
+  it("Approve marks it queued, never submits", async () => {
     const calls = setup(detail({ qa: { pass: true } }));
     await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
-    await waitFor(() => expect(calls.some((c) => c.path === "/api/jobs/select")).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/jobs/j1/status")).toBe(true));
     const status = calls.find((c) => c.path === "/api/jobs/j1/status")!;
     expect(status.body).toMatchObject({ status: "queued" });
     expect(calls.some((c) => /apply/.test(c.path))).toBe(false);

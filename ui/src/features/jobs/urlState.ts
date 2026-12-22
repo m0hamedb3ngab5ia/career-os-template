@@ -2,15 +2,15 @@ import { useCallback } from "react";
 import { useSearchParams } from "react-router";
 import type { StageKey, TabKey, ViewKey } from "./types";
 
-// Jobs view state lives in the query string (docs/UI.md "URL state"):
-//   ?tab=recommended|inprogress|notscored|saved|applied  &stage=applied|screening|interview|offer|closed (Applied tab)  &view=list|table|board  &q=<search>  &loc=<location contains>  &posted=7|14|30 (posted within N days; absent = any)  &sort=[-]fit|company|…
+// Jobs view state lives in the query string (docs/_archive/UI.md "URL state"):
+//   ?tab=recommended|inprogress|notscored|applied  &stage=applied|screening|interview|offer|closed (Applied tab)  &view=list|table|board  &q=<search>  &loc=<location contains>  &posted=7|14|30 (posted within N days; absent = any)  &sort=[-]fit|company|…
 //   &cols=<hidden column keys>  &sel=<selected job ids>
 //   &f.<field>=v1,v2 (column value filter; literal commas in a value are backslash-escaped so they survive the
 //   split; URLSearchParams itself percent-encodes the rest, so values aren't double-encoded)  &f.<field>=min..max (number
 //   or ISO date range, either side may be empty). Fields: see FILTERS.
 // Defaults are left out so /jobs stays clean.
 
-export const TABS: TabKey[] = ["recommended", "inprogress", "applied", "saved", "notscored"];
+export const TABS: TabKey[] = ["recommended", "inprogress", "applied", "notscored"];
 export const DEFAULT_TAB: TabKey = "recommended";
 export const VIEWS: ViewKey[] = ["list", "table", "board"];
 /** "Posted within" choices, in days (0 = any). */
@@ -51,7 +51,7 @@ export const HIDEABLE = [
   "next",
 ] as const;
 
-/** Column filters (docs/UI.md "Jobs"): value lists, and min..max ranges on numbers and ISO dates. `param` is
+/** Column filters (docs/_archive/UI.md "Jobs"): value lists, and min..max ranges on numbers and ISO dates. `param` is
  *  the API query key when it differs from the field (exact locations vs the `location` substring search). */
 export const FILTERS = {
   company: { kind: "values" },

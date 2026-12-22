@@ -62,7 +62,8 @@ DEFAULT_ALLOWED_TOOLS: list[str] = [
 # gets WebSearch plus WebFetch scoped to the company's domains (the runner passes those per job).
 WEB_TOOLS = ("WebSearch", "WebFetch")
 # Extra tools per run kind, on top of llm.allowed_tools: apply-job drives Chrome through the MCP server.
-KIND_TOOLS: dict[str, list[str]] = {"apply": ["mcp__claude-in-chrome__*"], "prepare": ["WebSearch"]}
+KIND_TOOLS: dict[str, list[str]] = {"apply": ["mcp__claude-in-chrome__*"], "inbox_sync": ["mcp__claude-in-chrome__*"],
+                                     "prepare": ["WebSearch"]}
 # Kinds whose skill needs less than llm.allowed_tools get exactly this list instead (samples and résumés can carry
 # third-party text, so no python and no writes outside what the skill produces).
 ANNOTATION_TOOLS = ["Read", "Bash(.venv/bin/careeros resume annotations *)",
@@ -79,7 +80,8 @@ KIND_ONLY_TOOLS: dict[str, list[str]] = {
     "resume_edit": [*ANNOTATION_TOOLS, "Bash(.venv/bin/careeros resume rule-add *)"],
 }
 # Extra CLI flags per run kind: headless `claude -p` loads the claude-in-chrome MCP only with --chrome.
-KIND_FLAGS: dict[str, list[str]] = {"apply": ["--chrome"]}
+# inbox_sync reads Gmail in the candidate's signed-in Chrome (read-only), not through the Gmail MCP connector.
+KIND_FLAGS: dict[str, list[str]] = {"apply": ["--chrome"], "inbox_sync": ["--chrome"]}
 DEFAULT_USAGE_LIMIT_PATTERNS = [r"usage limit", r"hit your limit", r"limit reached", r"rate.?limit",
                                 r"out of (extra )?usage", r"quota"]
 DEFAULT_AUTH_PATTERNS = [r"/login", r"not logged in", r"invalid api key", r"oauth token", r"authenticat",
@@ -87,7 +89,7 @@ DEFAULT_AUTH_PATTERNS = [r"/login", r"not logged in", r"invalid api key", r"oaut
 RUN_KEYS = ("preset", "presets", "custom", "job_timeout_minutes", "max_consecutive_failures", "stop_on_timeout",
             "preflight_doctor", "ranking", "required_mcp_servers", "usage_limit_patterns", "auth_patterns",
             "retry", "prepare", "auto_submit", "job_lock_minutes", "on_usage_limit", "scout_waits_for_batch",
-            "lock_wait_s", "parallel")
+            "lock_wait_s", "parallel", "stuck")
 PARALLEL_KINDS = ("score", "prepare")  # prepare: never two jobs of one company at once; apply is one job
 # What a run does when Claude reports the subscription usage limit (careeros.runs.service):
 # stop (Recommended) = stop, the next scheduled run tries again; pause = stop and pause all runs until you resume.
@@ -125,6 +127,7 @@ class RunsConfig:
     headless_cmd: list[str] = field(default_factory=lambda: list(DEFAULT_HEADLESS_CMD))
     allowed_tools: list[str] = field(default_factory=lambda: list(DEFAULT_ALLOWED_TOOLS))
     model: str | None = None
+    models: dict[str, str] = field(default_factory=dict)  # llm.models: model per run kind, wins over model_hint
     cli: str = "claude"
     scoring: dict[str, int] = field(default_factory=dict)  # pipeline.yaml: scoring (runs/scoring.py, REQ-134/135)
     parallel: dict[str, int] = field(default_factory=lambda: {"score": 1, "prepare": 1})  # runs.parallel: jobs at once per kind
@@ -263,12 +266,18 @@ def load_runs_config(settings: Any) -> RunsConfig:
     if model is not None and not isinstance(model, str):
         raise _err("llm.model_hint must be a model name or null")
     cfg.model = model or None
+    models = llm.get("models") or {}
+    if not isinstance(models, dict) or not all(k in TIMEOUT_KINDS and isinstance(v, str) for k, v in models.items()):
+        raise _err(f"llm.models must map a run kind ({', '.join(TIMEOUT_KINDS)}) to a model name")
+    cfg.models = models
     from careeros.runs.policy import AutoSubmitPolicy, load_prepare_config, load_retry_config
     from careeros.runs.scoring import load_scoring_config
+    from careeros.runs.stuck import load_config as load_stuck_config
 
     cfg.scoring = load_scoring_config(pipeline.get("scoring"))
 
     load_retry_config(raw)
+    load_stuck_config(raw)
     load_prepare_config(raw)
     AutoSubmitPolicy.from_config(raw)
     return cfg

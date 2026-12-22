@@ -551,3 +551,35 @@ def test_connections_screenshot_reminder_once_per_company(tmp_path: Path):
     assert len(reminders()) == 1
     tr.set_status("j3", "needs_review")
     assert sorted(i["Company"] for i in reminders()) == ["Acme", "Beta"]
+
+
+def test_cli_action_add_due(settings, monkeypatch):
+    import careeros.cli as cli
+    from careeros.cli import main
+
+    monkeypatch.setattr(cli, "_settings", lambda args: settings)
+    tr = Tracker(settings=settings)
+    tr.init()
+    assert main(["action", "add", "Do the assessment", "--type", "review", "--due", "2026-12-08",
+                 "--due-reason", "assessment due"]) == 0
+    (it,) = tr.list_action_items()
+    assert str(it["Due"])[:10] == "2026-12-08" and it["Due reason"] == "assessment due"
+    with pytest.raises(SystemExit):
+        main(["action", "add", "x", "--due", "Dec 8"])
+
+
+def test_cli_action_add_assessment_requires_due(settings, monkeypatch, capsys):
+    # 2026-12-08: an assessment logged without --due expired unseen (a ~48h assessment link)
+    import careeros.cli as cli
+    from careeros.cli import main
+
+    monkeypatch.setattr(cli, "_settings", lambda args: settings)
+    tr = Tracker(settings=settings)
+    tr.init()
+    assert main(["action", "add", "Assessment from Acme for SWE: Criteria test", "--type", "review"]) == 2
+    assert "--due" in capsys.readouterr().err
+    assert tr.list_action_items() == []
+    assert main(["action", "add", "Assessment from Acme for SWE", "--type", "review", "--due", "2026-12-10"]) == 0
+    assert len(tr.list_action_items()) == 1
+    # other review items still need no due date
+    assert main(["action", "add", "review tier A", "--type", "review"]) == 0

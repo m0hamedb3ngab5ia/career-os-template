@@ -68,7 +68,6 @@ describe("AppShell", () => {
       "Recommended",
       "In progress",
       "Applied",
-      "Saved",
       "Not scored",
       "Profile",
       "What can I do?",

@@ -1,6 +1,6 @@
 """The typed Operations API surface (runs, schedule, storage, advise, settings, actions, inbox, contacts): each GET
 returns exactly the JSON the service functions build, pinned by a snapshot on the fictional UI data, so a TypedDict
-response shape that drops a key fails here (docs/UI.md "API types (generated)")."""
+response shape that drops a key fails here (docs/_archive/UI.md "API types (generated)")."""
 from __future__ import annotations
 
 import json

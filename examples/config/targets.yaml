@@ -25,6 +25,17 @@ candidate:
   work_authorization: us_citizen     # INSERT: us_citizen | permanent_resident | visa (e.g. F-1 OPT, H-1B)
   needs_sponsorship: false           # INSERT: true | false
 
+# Optional, rank by pay: priority = fit x (posted salary midpoint / salary_dropdown_floor_usd) ** weight, clamped.
+# Ordering only (blocklist and hard filters still gate). No posted salary: the company's early-career postings, else
+# default_usd, labelled "est". Uncomment to turn on.
+# pay:
+#   weight: 1.0            # 0 = pay ignored; 2 = pay counts much more than fit
+#   min_factor: 0.8
+#   max_factor: 3.5
+#   default_usd: 110000
+#   bucket_days: 14        # prepare/apply: within each age window, priority decides before age
+#   new_grad_factor: 1.0   # 1.5 = new-grad postings rank as if they paid 50% more (after the clamp)
+
 location:
   preferred: [New York NY, Boston MA, San Francisco CA, Seattle WA]   # INSERT: cities as "City ST", e.g. [Austin TX, Chicago IL]
   preferred_regions: [US]            # INSERT: ISO country codes, e.g. [US, CA]
@@ -42,6 +53,14 @@ seniority:                  # reusable default: fine to keep. Title-level prefil
   exclude_title_keywords: [senior, sr., staff, principal, lead, manager, director, head of, vp, vice president, distinguished, architect, fellow, intern, internship, co-op, phd, postdoc, chief]
   # "lead" matches "Tech Lead"; "Team Lead" etc. Titles like "Software Engineer II" pass; scorer handles YOE.
   max_years_required: 3       # score-job hard filter (code): a posting requiring more years of experience is skipped
+  pay:                        # score-job hard filter `pay_senior` (code): pay as a seniority signal, only when the
+                              # posting's title/text has no early-career marker (new grad,
+                              # early career, emerging talent, residency, "(2027)", "0-1 years", Engineer I, ...)
+    enabled: true             # true (Recommended)
+    company_ratio: 1.4        # 1.4 (Recommended): no years stated: skip when salary_min > this x the company's own early-career
+                              # median salary_min (from its new-grad postings already in data/jobs)
+    max_salary_min: 220000    # 220000 (Recommended), USD: hard ceiling at every company, stated years or not; skip at or
+                              # above it unless marked early-career. Non-USD or no salary_min: never skipped by pay
 
 categories:                 # reusable default: fine to keep (see categories.yaml for keyword definitions)
   primary: [swe_backend, swe_fullstack, data_engineering, swe_platform]
@@ -72,13 +91,13 @@ tiers:
     review_required: [resume, cover_letter, answers, form]
   B:
     description: strong fit — prepared and QA-checked; you submit unless you opt in
-    auto_submit: false       # opt in: true (Tier A never auto-submits)
+    auto_submit: false       # opt in: true
     cover_letter: always
     outreach: if_contact_found
     review_required: []      # only QA failures surface
   C:
     description: volume
-    auto_submit: false       # opt in: true (Tier A never auto-submits)
+    auto_submit: false       # opt in: true
     cover_letter: if_required
     outreach: never
     review_required: []
@@ -145,9 +164,10 @@ safety:
 scout:
   sources: [greenhouse, lever, ashby, handshake, simplify]  # (Recommended: simplify on) ATS adapters to fetch; boards on others are skipped
   max_post_age_days: null              # null (Recommended = off). A number, e.g. 14: scout drops postings first
-                                       # published longer ago than that (no date = kept)
+                                       # published longer ago than that (no date = kept). Dream firms
+                                       # (companies.yaml dream_list + auto_dream tiers) are never dropped for age
   new_grad_max_post_age_days: null     # null (Recommended = same as max_post_age_days). E.g. 60: new-grad titles
-                                       # (new grad, graduate, entry level, early career, campus, "2027 start") stay
+                                       # (new grad, graduate, entry level, early career, campus, "2027 start", "2027 grads") stay
                                        # open for months, so they get a longer window
   filters:
     blocklist: true                    # companies.yaml blocklist

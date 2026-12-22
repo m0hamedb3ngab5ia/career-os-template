@@ -219,13 +219,11 @@ def test_facets_count_under_the_other_filters(idx):
 
 def test_tabs_and_export_honour_column_filters(idx):
     t = {x["key"]: x["count"] for x in jobs_svc.tabs(idx, [], values={"company": ["Hooli", "Globex"]})}
-    assert t == {"recommended": 0, "inprogress": 0, "notscored": 0, "saved": 1, "applied": 1}   # fixture jobs carry no flag = ticked
+    assert t == {"recommended": 1, "inprogress": 0, "notscored": 0, "applied": 1}
     from openpyxl import load_workbook
     import io
     wb = load_workbook(io.BytesIO(jobs_svc.export_xlsx(idx, ranges={"fit": (85, None)})))
     assert wb["Jobs"].max_row == 4
-    ws = load_workbook(io.BytesIO(jobs_svc.export_xlsx(idx, columns=["selected"])))["Jobs"]
-    assert ws["B1"].value == "Pipeline" and {c.value for c in ws["B"][1:]} <= {"yes", "no"}
 
 
 def test_jobs_list_sorts(idx):

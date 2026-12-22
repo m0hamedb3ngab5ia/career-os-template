@@ -87,7 +87,7 @@ samples, (h) mail provider (only Gmail is wired) and Handshake (students and new
 | File | Holds |
 |---|---|
 | `config/targets.yaml` | `candidate` (level, graduation, salary floors, work authorization), `location`, `seniority`, `industries`, `volume` |
-| `config/companies.yaml` | `dream_list` (you review these yourself; never auto-submitted), `blocklist`, `searches.keywords`, `boards` |
+| `config/companies.yaml` | `dream_list` (Tier A: full prep and outreach first; submit follows the auto-submit rules), `blocklist`, `searches.keywords`, `boards` |
 | `config/categories.yaml` | the job families (title words, skills) and each `bullet_priority` list: your own experience ids, most relevant first |
 | `config/qa.yaml`, `config/pipeline.yaml` | cover-letter length and banned phrases; timezone, quiet hours, tracker path |
 
@@ -216,10 +216,10 @@ jobs end `queued` or `needs_review` and you still run `/apply-job` yourself.
 **One-time setup, interactively (an unattended run can't answer a login prompt):**
 
 1. Log in to Claude Code in a terminal: run `claude`, then `/login`. Scheduled runs use this same login.
-2. If you will turn on the scheduled inbox sync, authenticate the Gmail MCP once in `claude` with `/mcp` before any
-   unattended run. The job already lists it in `config/pipeline.yaml: schedule.jobs.inbox_sync.mcp_servers`
-   (`[gmail]`, Recommended); if that login lapses the run stops with `auth_required` instead of hanging. Score and
-   prepare need no MCP server, so the global `runs.required_mcp_servers` (MCP servers every run needs) stays `[]`
+2. If you will turn on the scheduled inbox sync: it reads Gmail in your own Chrome (Claude in Chrome, read-only,
+   in its own tab), so keep Chrome open with the Claude extension on and Gmail signed in. No Gmail MCP is needed
+   (`schedule.jobs.inbox_sync.mcp_servers: []`, Recommended); if Chrome or Gmail is not ready the run stops with
+   `auth_required` instead of hanging. Score and prepare need no MCP server, so the global `runs.required_mcp_servers` (MCP servers every run needs) stays `[]`
    (Recommended).
 3. Review `config/pipeline.yaml: llm.allowed_tools`, the only tools a headless call may use (the shipped list
    (Recommended) is what score-job and prepare-job need). A tool a skill needs but that is missing ends the run with
@@ -247,7 +247,7 @@ with a stop reason: `completed`, `budget_reached`, `time_budget`, `daily_cap` an
 
 ```sh
 .venv/bin/careeros schedule install     # LaunchAgent: `careeros tick` every 15 minutes
-.venv/bin/careeros schedule status      # installed / loaded, last tick, next run per job, missed runs
+.venv/bin/careeros schedule status      # installed / loaded, last tick, next run per job, missed runs; apply `applied_0` = slot submitted and staged nothing
 .venv/bin/careeros tick --dry-run       # what a tick would do right now
 .venv/bin/careeros schedule uninstall   # remove it
 ```
@@ -256,7 +256,7 @@ The tick runs what is due in `config/pipeline.yaml: schedule.jobs`: scout every 
 prepare nightly at 02:00, prune weekly (all Recommended). Each job takes `every_hours`, `every_days` or times of day
 (`at: ["01:00"]`). A nightly job waits for its time after you install the schedule; it does not run at once.
 `inbox_sync` (08:00 and 18:00) is in the file but `enabled: false` until the inbox-sync skill is finished; once you
-turn it on it needs the Gmail MCP logged in (step 2 above), or it stops with `auth_required`. Score, prepare and
+turn it on it needs Chrome with the Claude extension and Gmail signed in (step 2 above), or it stops with `auth_required`. Score, prepare and
 inbox sync never start inside quiet hours (09:00 to 18:00, Recommended); scout and prune ignore them
 (`schedule.scout_quiet_hours: true` makes scout wait too). A slot held
 back by quiet hours (or a busy runner) runs as soon as it may; it is not lost. It is a **LaunchAgent, not a daemon**: it runs as you, with your Claude
@@ -273,8 +273,9 @@ Code login, only while you are logged in to your Mac. Nothing runs while the Mac
 .venv/bin/careeros run catch-up --dismiss   # or drop them
 ```
 
-Pausing stops the current run before its next job, and ticks skip what falls due (it is not stored up). Missed
-slots never run on their own: they collapse into one pending catch-up that you start or dismiss
+Pausing stops the current run before its next job, and ticks skip what falls due (it is not stored up). A nightly
+score, prepare or apply slot missed while the Mac slept runs once on wake. Other missed slots collapse into one pending
+catch-up that you start or dismiss
 (`schedule.missed_runs: skip` drops them instead). With `runs.on_usage_limit: pause` a run that hits your Claude usage
 limit also pauses all runs until `careeros run resume` (the Recommended `stop` just waits for the next slot).
 
@@ -282,69 +283,9 @@ limit also pauses all runs until `careeros run resume` (the Recommended `stop` j
 `data/runs/launchd.out.log` and `data/runs/launchd.err.log` (the scheduler's own output). `careeros prune` removes
 run logs after 30 days and whole runs after 365 (Recommended).
 
-## Updating from upstream
+## Updating and syncing
 
-```sh
-git pull
-.venv/bin/pip install -e ".[test]"
-.venv/bin/careeros doctor
-```
-
-Your data is gitignored (or lives in your private repo), so a pull never conflicts with it. New settings
-show up in `examples/`; compare with your copy (`diff examples/config/targets.yaml config/targets.yaml`)
-and let `careeros doctor` tell you if a required key is missing.
-
-## Keeping a private copy in sync
-
-Step 10 keeps only your data private. Some people instead keep a whole **private copy** of this repo: the same
-code plus a committed `personal/` folder (profile, config, `CLAUDE.local.md`, linked with
-`careeros init --link personal`). The rule for such a copy: code, docs and skill changes land in the public
-template first, then get merged into the private copy; only personal values are committed privately.
-
-One-time setup in the private copy:
-
-```sh
-git remote add template https://github.com/<you>/career-os-template.git   # the public template
-.venv/bin/careeros sync install-hook      # pre-push guard: personal paths never go to a template URL
-```
-
-List the files your copy keeps different on purpose in a committed `.template-sync-keep` (one glob per line,
-with a reason), so they don't show up as drift:
-
-```text
-README.md        # my own README
-.gitattributes   # LFS rules for my data
-```
-
-Day to day:
-
-```sh
-.venv/bin/careeros sync status     # exit 0 in sync, 1 template commits not merged yet, 2 drift
-.venv/bin/careeros sync pull       # sync/<date> branch from main, merge the template (no fast-forward),
-                                   # run pytest (+ ui/ npm ci, test, build), print the push + `gh pr create` commands
-```
-
-- **Drift** = files that differ from the template outside personal paths and `.template-sync-keep`. They are
-  changes that belong in the template: branch from `template/main`, apply them there, open the PR, then
-  `careeros sync pull`.
-- `pull` refuses on uncommitted changes. On conflicts it stops (exit 3) with the files to resolve and the
-  commands to finish (`git add`, `git commit --no-edit`) or abort (`git merge --abort`). `--no-checks` skips the
-  local checks, `--branch` names the branch, `--remote` / `--template-branch` pick another remote or branch.
-- The checks run locally, so a private repo does not need its own CI minutes.
-
-Settings (git config in the private copy):
-
-| Key | Default | Meaning |
-|---|---|---|
-| `careeros.personalPaths` | `personal/ profile/ config/ CLAUDE.local.md data/` (Recommended) | paths that never go to the template and never count as drift (comma or space separated) |
-| `careeros.templateUrlPattern` | `*career-os-template*` (Recommended) | remote URLs the pre-push guard protects (shell glob) |
-
-`install-hook` is idempotent and will not replace a pre-push hook it did not write unless you pass `--force`
-(the old one is kept as `pre-push.bak`).
-The guard checks the tip tree and every commit the push sends. To know what the template already has, it asks
-the template itself (`git ls-remote <push URL>`), never local remote-tracking refs; if the template can't be
-reached, or a `url.*.insteadOf` rule would send that query to a different URL, it scans the whole pushed history
-instead (slower, never less safe).
+`git pull`, reinstall, `careeros doctor`. Template/upstream sync: `docs/_archive/GETTING_STARTED_sync.md`.
 
 ## FAQ
 
@@ -356,9 +297,9 @@ toward your subscription's usage limits.
 messages as drafts for you to send, and builds LinkedIn search URLs. The LinkedIn Jobs scan (read-only, opt-in,
 off by default) only reads job search results in your own Chrome when you ask, and never uses Easy Apply.
 
-**What gets submitted automatically?** Nothing by default: `tiers.B.auto_submit` and `tiers.C.auto_submit`
-in `config/targets.yaml` ship as `false`. If you opt in (`true`), only Tier B and C jobs (not on your dream list)
-on Greenhouse, Lever or Ashby are submitted, after QA passed. Tier A (dream list) is never submitted for you. Workday, iCIMS, Taleo and other systems stop at the filled review page with
+**What gets submitted automatically?** Nothing by default: every `tiers.<A|B|C>.auto_submit` in
+`config/targets.yaml` ships as `false`. If you opt a tier in (`true`), only its jobs on Greenhouse, Lever or Ashby
+are submitted, after QA passed. Workday, iCIMS, Taleo and other systems stop at the filled review page with
 an Action Item. Salary, legal or unknown questions are never guessed; they become Action Items.
 
 **How do I stop it?** Press Esc (or Ctrl-C) in Claude Code to interrupt a running skill. To make

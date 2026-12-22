@@ -14,10 +14,12 @@ A freetext field still empty takes the job's `answers.json` draft (`drafts`) as 
 from __future__ import annotations
 
 import re
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from careeros.apply.questions import _label_matches, answer_for, answer_prefer, classify_question, load_eeo_answers, select_eeo_option
+from careeros.apply.questions import (_label_matches, answer_for, answer_prefer, classify_question, eeo_field_for_label,
+                                     load_eeo_answers, select_eeo_option)
 from careeros.scout.base import get_json
 
 API = "https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}"
@@ -166,13 +168,39 @@ def _fill(f: dict[str, Any], ident: dict[str, Any], eeo: dict[str, Any], answers
         return ident[fid], "profile" if ident[fid] else None
     if fid in _EEO:
         return select_eeo_option(_EEO[fid], f["options"], eeo), "eeo"
+    if t in _SELECTS and (key := eeo_field_for_label(f["label"])):  # custom "What is your gender?" questions
+        value = select_eeo_option(key, f["options"], eeo)
+        return ([value] if value and t in ("multiselect", "checkbox_group") else value), "eeo"
     hit = answer_for(f["label"], answers_path, required=f["required"], company=company)
     if not hit or hit[1] is None:
         return None, None
     value = pick_option(f["options"], hit[1], answer_prefer(f["label"], answers_path, company)) if t in _SELECTS else hit[1]
     if value is not None and t in ("multiselect", "checkbox_group"):
         value = [value]
+    if t == "date":  # a date picker drops free text ("2-week notice") and stays empty
+        value = as_date(str(value))
+        if value is None:
+            return None, None
     return value, f"standard:{hit[0]}"
+
+
+_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "six": 6, "eight": 8}
+
+
+def as_date(text: str, today: date | None = None) -> str | None:
+    """MM/DD/YYYY for a date field: an ISO or US date as is; "N weeks' notice" = the first Monday at least N weeks
+    from today; anything else None (the user answers)."""
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(text.strip(), fmt).strftime("%m/%d/%Y")
+        except ValueError:
+            pass
+    m = re.search(r"\b(\d+|" + "|".join(_WORDS) + r")[\s-]*weeks?\b", text, re.I)
+    if not m:
+        return None
+    n = m.group(1).lower()
+    d = (today or date.today()) + timedelta(weeks=int(n) if n.isdigit() else _WORDS[n])
+    return (d + timedelta(days=-d.weekday() % 7)).strftime("%m/%d/%Y")
 
 
 def build_plan(fields: list[dict[str, Any]], *, profile: dict[str, Any], answers_path: str | Path,

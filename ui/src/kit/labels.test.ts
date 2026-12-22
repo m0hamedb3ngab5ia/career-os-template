@@ -84,7 +84,7 @@ describe("label tables", () => {
     });
     expect(HUMAN.preset).toEqual({ small: "10 jobs", medium: "25 jobs", large: "50 jobs", max: "All jobs" });
     expect(Object.keys(HUMAN.qa).sort()).toEqual(["confidential_terms", "employer_title_consistent", "keyword_coverage", "numbers_consistent"]);
-    expect(HUMAN.term["tier a"]).toBe("Top choice (always submitted by you)");
+    expect(HUMAN.term["tier a"]).toBe("Top choice");
     expect(questionsLabel(3)).toBe("Answer 3 application questions");
     expect(keywordCoverageLabel(1)).toBe("Resume misses 1 key skill from this role");
     expect(questionsLabel(0)).toBe("Answer 0 application questions");

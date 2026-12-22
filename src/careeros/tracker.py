@@ -76,6 +76,7 @@ _REASONS = {
     "closed": "Posting closed", "already_applied": "Already applied",
     "not_similar": "Failed the company similarity check",
     "company_blocked": "Company is blocked", "title_senior": "Title too senior",
+    "pay_senior": "Pay suggests a senior role",
     "salary_below_min": "Pay below your minimum", "no_category_match": "No matching job category",
     "retention": "Posting aged out (retention)",
 }
@@ -1012,6 +1013,8 @@ def add_action(settings: Settings, what: str, type: str, job_id: str = "", compa
     from careeros.store import Store
 
     tr = Tracker(settings=settings)
+    if not due and (m := re.search(r"(?:due|deadline|by)\b\D{0,20}\b(20\d\d-\d\d-\d\d)\b", what, re.I)):
+        due = m.group(1)   # a date written only in the text still reaches the digest Deadlines (Globex 2026-12-01)
     if job_id and not (company and role):
         p = Store(settings).load_posting(job_id)
         if p:

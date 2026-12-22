@@ -94,8 +94,8 @@ function Body({ id, d, onDone }: { id: string; d: JobDetail; onDone: () => void 
   const letterText = useJobText(id, letter && !letter.endsWith(".pdf") ? letter : undefined);
   const decide = useDecide(id);
   const pipeline = useJobPipeline(id).data;
-  // Tier A is never auto-submitted (hard rule), whatever the pipeline note says.
-  const stagesOnly = d.job?.tier === "A" ? true : pipeline ? pipeline.auto_submit === false || /^Tier A/.test(pipeline.note ?? "") : null;
+  // pipeline.auto_submit is the policy verdict for this job (any tier); false = the run only stages it.
+  const stagesOnly = pipeline ? pipeline.auto_submit === false : null;
   const approveNote =
     stagesOnly === null
       ? "Approve marks it ready for the next apply run."

@@ -10,6 +10,7 @@ from careeros.config import ConfigError, Settings, get_settings
 from careeros.match import prescore_for
 from careeros.models import Posting
 from careeros.safety import registry
+from careeros import scout_health
 from careeros.runs.atomic import write_text
 from careeros.safety.ghost import _d, check_ghost, history_key, load_signals
 from careeros.safety.registry import is_flagged
@@ -19,7 +20,7 @@ from careeros.scout.base import Adapter, BoardNotFound, FetchError
 from careeros.scout.greenhouse import GreenhouseAdapter
 from careeros.scout.handshake import HandshakeAdapter
 from careeros.scout.lever import LeverAdapter
-from careeros.scout.simplify import SimplifyAdapter, drop_known, enrich as enrich_simplify
+from careeros.scout.simplify import SimplifyAdapter, WorkdayPacer, drop_known, enrich as enrich_simplify, retry_workday
 from careeros.store import Store
 
 ADAPTERS: dict[str, type[Adapter]] = {
@@ -119,7 +120,13 @@ def scout_config(settings: Settings) -> dict[str, Any]:
     return {"sources": sources, "filters": filters}
 
 
-NEW_GRAD = re.compile(r"\b(new[\s-]*(college[\s-]*)?grad\w*|graduate|university[\s-]*grad\w*|entry[\s-]*level|early[\s-]*career|campus|20\d\d[\s-]*start)\b", re.I)
+# Early-career markers, one definition (REQ-166): the new-grad post-age window and the pay_senior exemption.
+_EARLY = (r"new[\s-]*(college[\s-]*)?grad\w*|university[\s-]*(grad\w*|recruit\w*)|entry[\s-]*level|early[\s-]*career"
+          r"|emerging[\s-]*talent|residen(cy|t)\b|20\d\d[\s-]*(start|grad(uate)?s?)|class[\s-]+of[\s-]+20\d\d")
+NEW_GRAD = re.compile(rf"\b({_EARLY}|graduate|campus|associate)\b|\(20\d\d\)"  # titles; "(2027)" = class year
+                      r"|\b(engineer|developer|scientist|analyst)\s+(I|1)\b(?![\w.])", re.I)
+# Descriptions talk about "graduate degrees" and "campuses": only the unambiguous markers, plus "0-1 years".
+NEW_GRAD_TEXT = re.compile(rf"\b({_EARLY}|0\s*(-|\u2013|to)\s*[12]\s*years?)\b", re.I)
 
 
 class Prefilter:
@@ -178,7 +185,11 @@ class Prefilter:
 
     def too_old(self, p: Posting) -> bool:
         """Posted more than `scout.max_post_age_days` ago by the posting's own dates (no date = kept); new-grad
-        titles use `scout.new_grad_max_post_age_days` (campus roles stay open for months)."""
+        titles use `scout.new_grad_max_post_age_days` (campus roles stay open for months). Dream firms
+        (`Settings.is_dream`) have no window: they keep reqs open for months, so a posting still on their board is
+        live (user 2026-12-16, docs/research/pay-gap-analysis.md)."""
+        if self.s.is_dream(p.company or ""):
+            return False
         known = [d for d in (_d(p.posted_at), _d(p.first_published)) if d]
         cap = self.new_grad_max_age if NEW_GRAD.search(p.title or "") else self.max_age
         return bool(cap and known and (date.today() - min(known)).days > cap)
@@ -233,6 +244,9 @@ def run_scout(
     seen = st.load_seen()
     signals = load_signals(s)
     summary = ScoutSummary()
+    wd = s.pipeline.get("workday") or {}  # Workday rate-limits per IP: pace every fetch (TODO.md gap 13)
+    pacer = WorkdayPacer(st.seen_file.with_name("workday_pace.json"), interval=float(wd.get("interval_seconds", 6)),
+                         cooldown=60 * float(wd.get("cooldown_minutes", 30)))
 
     for jid in [] if only else list(st.iter_job_ids()):  # REQ-133: backfill raw.prescore (data/ is canonical)
         try:
@@ -293,7 +307,8 @@ def run_scout(
             continue
 
         if ats == "simplify":  # drop what the Greenhouse/Ashby/Lever boards already found
-            postings = enrich_simplify(drop_known(postings, st.load_history()), log=log)
+            postings = enrich_simplify(drop_known(postings, st.load_history()), log=log,
+                                       want=lambda p: p.job_id not in seen and pf.check(p)[0], pacer=pacer)
         res.fetched = len(postings)
         history = st.update_history(postings)
         full_history = st.load_history()
@@ -326,11 +341,19 @@ def run_scout(
             f"(title-{res.filtered_title} loc-{res.filtered_location} block-{res.filtered_blocklist} senior-{res.filtered_seniority} flagged-{res.filtered_flagged} ghost-{res.filtered_ghost} mode-{res.filtered_work_mode} old-{res.filtered_age})"
         )
 
+    workday = None  # stored Workday jobs a 429 left without a description: a few more each run, oldest first
+    if not only and "simplify" in cfg["sources"]:
+        workday = retry_workday(st, pacer, limit=int(wd.get("retry_per_run", 20)), too_old=pf.too_old, log=log,
+                                prescore=lambda d: prescore_for(s, d))
+        log(f"[scout] workday: {workday['pct_no_description']}% of {workday['workday_jobs']} without description; "
+            f"filled {workday['filled']}/{workday['retried']}, 429s {workday['rate_limited']}")
+
     # The funnel `careeros view` shows (Search tab): what each filter removed from this run's new postings.
-    t = summary.totals
+    t, at = summary.totals, datetime.now(timezone.utc).isoformat(timespec="seconds")
     write_text(st.seen_file.with_name("scout_last.json"), json.dumps({
-        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "fetched": t["fetched"], "new": t["new"],
-        "stored": t["stored"], "filtered": {k[len("filtered_"):]: v for k, v in t.items() if k.startswith("filtered_")}}))
+        "at": at, "fetched": t["fetched"], "new": t["new"],
+        "stored": t["stored"], "filtered": {k[len("filtered_"):]: v for k, v in t.items() if k.startswith("filtered_")}, "workday": workday}))
+    scout_health.record(s, summary, at=at)  # per-board outcomes for the telemetry digest (gap 11)
     return summary
 
 

@@ -129,3 +129,25 @@ def test_write_and_cli_compare(tmp_path, capsys):
     assert main(["--root", str(root), "resume", "shortlist", "--compare", "--json"]) == 0
     row = json.loads(capsys.readouterr().out)["jobs"][0]
     assert row["job_id"] == "j9" and row["shortlist"] == 1.0 and row["resume"] == 0.5
+
+
+@pytest.mark.parametrize("group", ["ingest", ["ingest"]])
+def test_same_group_bullets_never_both_picked(tmp_path, group):
+    import copy
+
+    prof = copy.deepcopy(PROFILE)
+    bs = {b["id"]: b for b in prof["experience"][0]["bullets"]}
+    bs["e1.1"]["group"] = bs["e1.2"]["group"] = group  # Python + Docker both asked: greedy would take both
+    ids = _ids(bullet_index.pick(_settings(prof), _job(tmp_path, ["Python", "Docker"])))
+    assert ("e1.1" in ids) != ("e1.2" in ids)
+
+
+def test_experience_whose_only_bullets_share_a_group_is_skipped(tmp_path):
+    import copy
+
+    prof = copy.deepcopy(PROFILE)
+    for b in prof["experience"][1]["bullets"]:
+        b["group"] = "ops"  # e2 has two eligible bullets but only one slot
+    out = bullet_index.pick(_settings(prof), _job(tmp_path, ["Kafka"]))
+    assert "e2" not in [e["id"] for e in out["entries"]]
+    assert {"id": "e2", "reason": "fewer than 2 eligible bullets"} in out["skipped_entries"]

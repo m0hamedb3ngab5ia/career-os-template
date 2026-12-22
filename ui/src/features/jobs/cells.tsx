@@ -2,10 +2,8 @@ import { TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { SafetyChip, StatusChip, TierBadge } from "../../kit/chips";
 import { humanize } from "../../kit/labels";
-import { useToast } from "../../kit/Toast";
 import { formatDate, formatDecimal } from "../../lib/format";
 import { useInspector } from "../inspector/JobInspector";
-import { useSelectJobs } from "./api";
 import { daysAgo } from "./dates";
 import styles from "./JobsPage.module.css";
 import type { JobListItem } from "./types";
@@ -55,14 +53,6 @@ export const COLUMNS: Column[] = [
         {j.injection ? <InjectionBadge reasons={j.injection} /> : null}
       </>
     ),
-  },
-  {
-    key: "pick",
-    label: "Pipeline",
-    width: 80,
-    exportField: "selected",
-    title: () => "Ticked jobs are the only ones prepared or applied",
-    cell: (j) => <PickCell job={j} />,
   },
   {
     key: "role",
@@ -194,25 +184,6 @@ export const COLUMNS: Column[] = [
     cell: (j) => j.next_action || <Empty sr="None" />,
   },
 ];
-
-/** REQ-104: tick/untick one job for prepare/apply. A missing flag (old job) counts as ticked. */
-function PickCell({ job }: { job: JobListItem }) {
-  const pick = useSelectJobs();
-  const toast = useToast();
-  // Optimistic while the POST and the list refetch run (useSelectJobs waits for it); then server state wins.
-  const checked = pick.isPending ? pick.variables.selected : job.selected !== 0;
-  const toggle = () =>
-    pick.mutate(
-      { ids: [job.job_id], selected: !checked },
-      { onError: (e) => toast.show({ message: e instanceof Error ? e.message : "Could not save the tick" }) },
-    );
-  return (
-    <label className={styles.check}>
-      <input type="checkbox" checked={checked} onChange={toggle} />
-      <span className="sr-only">Tick {job.company || job.job_id} for pipeline</span>
-    </label>
-  );
-}
 
 /** REQ-109: flagged posting; the reasons show on hover and to screen readers. */
 function InjectionBadge({ reasons }: { reasons: string }) {

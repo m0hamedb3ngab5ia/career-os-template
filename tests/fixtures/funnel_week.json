@@ -1,0 +1,23 @@
+{
+  "_note": "Replay of one fictional week (today 2026-12-21, window 7 days). Counts only; no real candidate or company.",
+  "today": "2026-12-21",
+  "jobs": [
+    {"source": "ashby", "n": 8, "stage": "found", "found": "2026-12-16"},
+    {"source": "ashby", "n": 4, "stage": "skipped", "found": "2026-12-16"},
+    {"source": "ashby", "n": 3, "stage": "needs_review", "found": "2026-12-16"},
+    {"source": "ashby", "n": 1, "stage": "applied", "found": "2026-12-16"},
+    {"source": "greenhouse", "n": 5, "stage": "found", "found": "2026-12-17"},
+    {"source": "greenhouse", "n": 3, "stage": "applied", "found": "2026-12-17"},
+    {"source": "greenhouse", "n": 1, "stage": "screening", "found": "2026-12-17"},
+    {"source": "handshake", "n": 6, "stage": "found", "found": "2026-12-18"},
+    {"source": "alerts", "n": 3, "stage": "found", "found": "2026-12-19"},
+    {"source": "ashby", "n": 1, "stage": "found", "found": "2026-12-01"}
+  ],
+  "runs": [
+    {"kind": "score", "day": "2026-12-20", "stop_reason": "budget_reached", "detail": "25 job(s) done; 40 left for later"},
+    {"kind": "score", "day": "2026-12-19", "stop_reason": "auth_required", "detail": "Claude is not logged in"},
+    {"kind": "prepare", "day": "2026-12-21", "stop_reason": "budget_reached", "detail": "5 job(s) done; 3 left for later"},
+    {"kind": "apply", "day": "2026-12-21", "stop_reason": "completed", "detail": ""},
+    {"kind": "score", "day": "2026-12-01", "stop_reason": "usage_limit", "detail": "too old to show"}
+  ]
+}

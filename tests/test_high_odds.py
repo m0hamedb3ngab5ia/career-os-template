@@ -135,7 +135,8 @@ def test_digest_leads_with_reach_first_and_has_why(settings):
         _reach(settings, f"r{i}", today - timedelta(days=3))
     h.raise_reach_first(settings, today)
     body = notify.build_digest(settings, today)
-    assert body.split("\n\n", 1)[1].startswith("Reach out before applying to more") and "40%" in body
+    parts = body.split("\n\n")
+    assert parts[1].startswith("Start here") and parts[2].startswith("Reach out before applying to more") and "40%" in body
 
 
 def test_cli_outreach_qa_records_line_and_prints_link(settings, monkeypatch, capsys):
@@ -146,7 +147,7 @@ def test_cli_outreach_qa_records_line_and_prints_link(settings, monkeypatch, cap
 
     p = _job(settings, 9, 90, 5)
     path = Store(settings).job_dir(p.job_id) / "outreach.json"
-    path.write_text(json.dumps({"drafts": [dict(GOOD)]}))
+    path.write_text(json.dumps({"drafts": [{**GOOD, "to_confidence": "verified"}]}))
     monkeypatch.setattr(cli, "_settings", lambda a: settings)
     ns = argparse.Namespace(job_id=p.job_id, contact=None, line=None)
     out = capsys.readouterr().out if cli.cmd_outreach_qa(ns) == 0 else ""
@@ -155,6 +156,31 @@ def test_cli_outreach_qa_records_line_and_prints_link(settings, monkeypatch, cap
     assert cli.cmd_outreach_qa(ns) == 0 and "send: https://mail.google.com" in capsys.readouterr().out
     assert json.loads(path.read_text())["drafts"][0]["ready"] is True
 
+
+
+def test_cli_outreach_qa_gives_no_send_link_to_an_address_hunter_calls_dead(settings, monkeypatch, capsys):
+    """`outreach qa` stamps `ready`, which every send link (digest, panel, compose) depends on: the Hunter check
+    runs there, so a dead address never gets a send link."""
+    import argparse
+    import json
+
+    from careeros import cli, credentials, email_guess
+
+    p = _job(settings, 9, 90, 5)
+    path = Store(settings).job_dir(p.job_id) / "outreach.json"
+    path.write_text(json.dumps({"drafts": [dict(GOOD)]}))
+    monkeypatch.setattr(cli, "_settings", lambda a: settings)
+    monkeypatch.setattr(credentials, "get_credential", lambda s, site: {"password": "KEY"})
+    monkeypatch.setattr(email_guess, "hunter_verify", lambda k, a: "invalid")
+    cli.cmd_outreach_qa(argparse.Namespace(job_id=p.job_id, contact=None, line=None))
+    out = capsys.readouterr()
+    d = json.loads(path.read_text())["drafts"][0]
+    assert "send: https://mail.google.com" not in out.out and "Hunter" in out.out + out.err
+    assert d["hold"] is True and d["ready"] is False
+    calls = []
+    monkeypatch.setattr(email_guess, "hunter_verify", lambda k, a: calls.append(a) or "invalid")
+    cli.cmd_outreach_qa(argparse.Namespace(job_id=p.job_id, contact=None, line=None))
+    assert calls == [] and json.loads(path.read_text())["drafts"][0]["ready"] is False  # no credits on a rerun
 
 def test_reach_first_stays_open_across_ticks_and_reraises(settings):
     from careeros.follow_ups import raise_follow_ups
@@ -369,3 +395,23 @@ def test_cli_outreach_qa_reads_linkedin_banned_phrases(settings, monkeypatch):
     cli.cmd_outreach_qa(argparse.Namespace(job_id=p.job_id, contact=None, line=None))
     d = json.loads(path.read_text())["drafts"][0]
     assert d["qa_pass"] is False and any("banned phrase (LinkedIn)" in x for x in d["qa_problems"])
+
+
+@pytest.mark.parametrize("final", ["skipped", "ghosted"])
+def test_no_urgent_email_for_skipped_job(settings, monkeypatch, final):
+    """A skipped job sits on the tracker's Skipped sheet; no urgent path may email it."""
+    from careeros import notify
+    from careeros.tracker import set_status_both
+
+    Tracker(settings=settings).init()
+    monkeypatch.setattr(notify, "config", lambda s: {"enabled": True, "urgent": True, "email": "me@x.com"})
+    mails = []
+    monkeypatch.setattr(notify, "smtp_send", lambda *a, **k: mails.append(a[1]))
+    monkeypatch.setattr(notify, "keychain_password", lambda e: "pw")
+    h.scan_fresh(settings, NOW)  # baseline
+    p = _job(settings, 1, 95, 2)
+    Tracker(settings=settings).upsert_job({"job_id": p.job_id, "company": p.company, "role": p.title, "status": "scored"})
+    set_status_both(settings, p.job_id, final, "done")
+    assert h.scan_fresh(settings, NOW) == []
+    notify.send_urgent(settings, f"job:{p.job_id}", "x", "y")  # watch / day-one paths share this
+    assert mails == []

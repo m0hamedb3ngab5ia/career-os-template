@@ -1,0 +1,30 @@
+# config/freelance.yaml: FREELANCE LEAD DIGEST (`careeros freelance run`)
+#
+# What this file is:
+#   Which public feeds and job-alert emails to read, what you can do (lanes) and when to email yourself the digest.
+#   It emails only you and submits nothing anywhere.
+#
+# What you must fill in:
+#   `lanes` (keywords + proof bullet ids from profile/master.yaml), then `enabled: true` for the daily email.
+#
+# What you can leave as is:
+#   Everything else: thresholds, feeds, alert senders, the model command.
+enabled: false          # true = `careeros tick` sends it once a day after send_at
+send_at: "08:00"
+drafts: 5               # proposals drafted per digest (one model call each)
+min_score: 30
+max_age_days: 14
+feeds: [remoteok, remotive, jobicy, weworkremotely, hn]   # public APIs/RSS; each asks you to link back
+# Job-alert emails the sites send to notify.email (turn alerts on in each site yourself). Read-only IMAP.
+# `link` = regex a job URL in that email matches. The digest says when an email had no match.
+alert_days: 3
+alerts:
+  - {name: Upwork, from: "upwork.com", link: "upwork\\.com/(jobs|freelance-jobs|nx/proposals/job)/"}
+  - {name: Contra, from: "contra.com", link: "contra\\.com/(opportunity|opportunities|p)/"}
+  - {name: LinkedIn, from: "jobalerts-noreply@linkedin.com", link: "linkedin\\.com/(comm/)?jobs/view/", contract: null}
+# Lanes: what you can show. `proof` = bullet ids in profile/master.yaml; drafts use only those facts.
+lanes:
+  - name: example
+    keywords: ["data pipeline", "python automation"]
+    proof: []
+# llm_cmd: ["ollama", "run", "llama3.1"]   # any command that reads a prompt on stdin (default: claude -p, no tools)

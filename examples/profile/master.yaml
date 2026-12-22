@@ -81,6 +81,7 @@ experience:
         ownership: own                            # INSERT: own (you led it) | team (you contributed)
         metrics: ["2 million"]                    # INSERT: every number in `text`, as written
         resume_default: true                      # INSERT: optional; true = lead with this bullet
+        group: acme-ingest                        # INSERT: optional; bullets about the same work share a group, a résumé shows only one
       - id: acme.2                                # INSERT: <entry id>.<n>
         text: Shipped a **React** and **TypeScript** dashboard used by **40 analysts** to review reconciliation breaks   # INSERT: one fact per bullet
         ownership: own                            # INSERT: own | team

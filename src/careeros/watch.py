@@ -68,7 +68,7 @@ def scan_watch(s: Settings, *, send: Callable[..., str] | None = None) -> list[s
                        TYPE, job_id=jid, detail=WATCH, priority="H", link=p.url or "",
                        due_reason="Postings at target companies fill fast", id=hashlib.sha1(f"{jid}|{WATCH}".encode()).hexdigest()[:8])
             (send or notify.send_urgent)(
-                s, f"job:{jid}", f"{p.title} at {p.company} (fit {sc.fit})",
+                s, f"job:{jid}", f"Strong match at {p.company} (fit {sc.fit})",
                 f"{p.title} at {p.company}\nFit: {sc.fit}\n{p.url or ''}\n\nApply as soon as possible.")
     notify._save(s, watch_seen=seen, watch_pending=pending)
     return new
@@ -115,8 +115,12 @@ def alert_day_one(s: Settings, job_ids: list[str], *, now: datetime | None = Non
                    TYPE, job_id=jid, detail=WATCH, priority="H", link=p.url or "",
                    due_reason="Day-one posting at a target company",
                    id=hashlib.sha1(f"{jid}|{WATCH}".encode()).hexdigest()[:8])
+        if (s.pipeline.get("notify") or {}).get("day_one_email") is False:   # Today item + digest only, no email
+            seen.append(jid)
+            out.append(jid)
+            continue
         res = (send or notify.send_urgent)(
-            s, f"job:{jid}", f"Day one: {p.title} at {p.company}",
+            s, f"job:{jid}", f"New today at {p.company}",
             f"{p.title} at {p.company}\nPosted about {age}h ago (not scored yet).\n{p.url or ''}\n\n"
             "Day one at a target company: apply today.")
         if not str(res).startswith("error"):  # send_urgent keeps a failed key unsent: retried on the next scout

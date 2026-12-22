@@ -467,3 +467,19 @@ def test_transparency_note_lists_other_active(policy):
 
 def test_transparency_note_empty_when_nothing_else(policy):
     assert transparency_note("Acme", records=[rec("i1", "interview")], exclude_job="i1") == ""
+
+
+def test_company_cooldown_days_override(policy):
+    """User 2026-12-05: apply to a role during the rejection cooldown; `company_caps.<Co>.cooldown_days: 0`."""
+    policy.cooldowns["acme"] = 0
+    records = [_rejected(5), rec("c1", fit=90)]
+    assert gate("c1", records=records, policy=policy, today=TODAY)["allowed"]
+
+
+def test_company_cooldown_days_parsed_and_validated(settings):
+    from careeros.config import ConfigError, _check_company_caps
+
+    settings.companies["company_caps"] = {"Acme": {"max": 3, "cooldown_days": 0}}
+    assert Policy.from_settings(settings).cooldowns == {"acme": 0}
+    with pytest.raises(ConfigError):
+        _check_company_caps({"Acme": {"cooldown_days": -1}})

@@ -14,14 +14,14 @@ Verbatim from `TODO.md` before the audit. Not read at session start. Open work l
 - [x] Scheduler: `careeros tick` + macOS LaunchAgent (`careeros schedule install`), quiet hours, pause/resume,
       one pending catch-up for missed slots, weekly prune, run-log retention
 - [x] `careeros storage` (bytes by category, snapshots) + `careeros advise` / `advise apply <id>` (suggest-only)
-- [x] SQLite run index (`data/careeros.db` `runs` table) for the UI, rebuilt from `data/runs/` (`docs/UI.md`)
+- [x] SQLite run index (`data/careeros.db` `runs` table) for the UI, rebuilt from `data/runs/` (`docs/_archive/UI.md`)
 - [x] `careeros ui` server: index (jobs, status history, action items, contacts, runs), file watcher + SSE,
       `/api/health|meta|status|jobs|events`, `pipeline.yaml: ui` (slice 1 of the UI build; frontend next)
 - [x] `careeros doctor`: validate the candidate's own config/profile against the example schema, fail on
       untouched example data; `docs/GETTING_STARTED.md`
 
 ## Future (not now)
-- [x] Web UI dashboard (jobs pipeline, action items, contacts, stats); built as `careeros ui` (PRs #34–#59). Design spec: `docs/UI.md`. Action Items section: every item shows its `Link` as a clickable hyperlink (e.g. "review & submit" opens the prepared application form) — reads tracker/data; likely local FastAPI + simple frontend, or Artifact page fed from tracker.
+- [x] Web UI dashboard (jobs pipeline, action items, contacts, stats); built as `careeros ui` (PRs #34–#59). Design spec: `docs/_archive/UI.md`. Action Items section: every item shows its `Link` as a clickable hyperlink (e.g. "review & submit" opens the prepared application form) — reads tracker/data; likely local FastAPI + simple frontend, or Artifact page fed from tracker.
 
 ## Ghost jobs
 - [x] Old (30 info / 45 review), skip only when old + not updated + company not posting + not evergreen/senior;
