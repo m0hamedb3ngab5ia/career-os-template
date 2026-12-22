@@ -1,4 +1,4 @@
-"""TASK-034 / REQ-127, REQ-128, REQ-130, DEC-022: Jobs buckets (recommended / saved / applied), Today top picks,
+"""TASK-034 / REQ-127, REQ-128, REQ-130, DEC-022: Jobs buckets (recommended / in progress / not scored / applied), Today top picks,
 reasons line computed on read for returned rows only."""
 from __future__ import annotations
 
@@ -22,12 +22,7 @@ CLOSED = ["skipped", "rejected", "withdrawn", "ghosted"]
 
 @pytest.fixture
 def data(tmp_path):
-    d = build_ui_data(make_temp_root(tmp_path / "repo"), NOW)
-    ids = d["jobs"]
-    # Fixture jobs have no flag (= ticked). Untick everything a user has not saved.
-    Store(d["settings"]).set_selected([ids[k] for k in ("found", "scored", "queued", "review", "applied",
-                                                         "skipped")], False)
-    return d
+    return build_ui_data(make_temp_root(tmp_path / "repo"), NOW)
 
 
 @pytest.fixture
@@ -50,34 +45,28 @@ def _companies(ix, tab, **kw):
 
 
 def test_buckets(idx, data):
-    # recommended: scored, unticked, not skipped / applied / closed; fit first
-    # queued and needs_review jobs are in progress even when unticked: never offered again as a pick
+    # recommended: scored, not skipped / applied / closed; fit first
+    # queued and needs_review jobs are in progress: never offered again as a pick
     assert _companies(idx, "recommended") == ["Globex"]
     assert _companies(idx, "inprogress") == ["Umbrella Labs", "Initech"]
-    Store(data["settings"]).set_selected([data["jobs"]["queued"], data["jobs"]["scored"]], True)
-    idx.rebuild()
-    assert _companies(idx, "saved") == ["Globex"]   # the in-progress job is not also Saved
-    # applied: applied or later, incl. closed after applying (Q-028), whatever the tick
+    # applied: applied or later, incl. closed after applying (Q-028)
     assert _companies(idx, "applied") == ["Stark Industries", "Hooli", "Wayne Enterprises"]
 
 
 def test_counts_equal_rows(idx):
     counts = {t["key"]: t["count"] for t in jobs_svc.tabs(idx, CLOSED)}
-    assert list(counts) == ["recommended", "inprogress", "notscored", "saved", "applied"]
+    assert list(counts) == ["recommended", "inprogress", "notscored", "applied"]
     for key, n in counts.items():
         assert jobs_svc.list_jobs(idx, tab=key, closed=CLOSED, limit=jobs_svc.MAX_LIMIT)["total"] == n
         assert len(jobs_svc.list_jobs(idx, tab=key, closed=CLOSED, limit=jobs_svc.MAX_LIMIT)["items"]) == n
 
 
-@pytest.mark.parametrize("old,want", [("active", ["Globex"]), ("all", ["Globex"]), ("tier_a", [])])
+@pytest.mark.parametrize("old,want", [("active", ["Globex"]), ("all", ["Globex"]), ("tier_a", []),
+                                      ("saved", ["Globex"]), ("review", ["Umbrella Labs", "Initech"])])
+
+
 def test_old_tab_keys_map_not_400(idx, old, want):
     assert _companies(idx, old) == want
-
-
-def test_old_review_tab_maps_to_saved(idx, data):
-    Store(data["settings"]).set_selected([data["jobs"]["review"], data["jobs"]["queued"]], True)
-    idx.rebuild()
-    assert _companies(idx, "review") == ["Umbrella Labs", "Initech"]   # needs_review is In progress now, not Saved
 
 
 def test_unknown_tab_still_refused(idx):
@@ -146,15 +135,11 @@ def test_malformed_score_drops_that_rows_reasons_not_500(idx, data):
 
 def test_started_pick_stays_until_prepared(idx, data):
     _unqueue(data, idx)
-    # Codex #193 P1: Prepare ticks the job (selected=1), which drops it from Recommended; Today keeps it while its run
-    # is in flight or failed, and lets it go once prepared.
-    first = today_svc.top_picks(idx, NOW, closed=CLOSED)[0]["job_id"]
-    Store(data["settings"]).set_status(first, "scored")  # not prepared yet
-    Store(data["settings"]).set_selected([first], True)
-    idx.rebuild()
-    assert first not in [p["job_id"] for p in today_svc.top_picks(idx, NOW, closed=CLOSED)]
-    kept = [p["job_id"] for p in today_svc.top_picks(idx, NOW, closed=CLOSED, keep=[first])]
-    assert first in kept and len(kept) <= today_svc.TOP_PICKS
+    # Codex #193 P1: Today keeps a started job while its run is in flight or failed (shown once, even when newer picks
+    # fill the cards), and lets it go once prepared.
+    first = today_svc.top_picks(idx, NOW, closed=CLOSED)[-1]["job_id"]
+    kept = [p["job_id"] for p in today_svc.top_picks(idx, NOW, closed=CLOSED, n=1, keep=[first])]
+    assert kept == [first]
     Store(data["settings"]).set_status(first, "needs_review")
     idx.rebuild()
     assert first not in [p["job_id"] for p in today_svc.top_picks(idx, NOW, closed=CLOSED, keep=[first])]
@@ -174,11 +159,11 @@ def test_started_ids_running_and_failed_prepare(data):
     assert today_svc.started_ids(data["settings"], RC()) == {"j-failed", "j-run", "j-q"}
 
 
-def test_notscored_tab_is_unscored_unticked_unskipped_by_quick_match(idx, data):
-    """REQ-136: unscored, not ticked, not skipped; sorts by quick match."""
+def test_notscored_tab_is_unscored_unskipped_by_quick_match(idx, data):
+    """REQ-136: unscored, not skipped; sorts by quick match."""
     rows = jobs_svc.list_jobs(idx, tab="notscored", closed=CLOSED, sort="-prescore", limit=jobs_svc.MAX_LIMIT)["items"]
-    assert rows and all(r["fit"] is None and r["selected"] == 0 and r["status"] != "skipped" for r in rows)
-    assert [t["key"] for t in jobs_svc.tabs(idx, CLOSED)] == ["recommended", "inprogress", "notscored", "saved", "applied"]
+    assert rows and all(r["fit"] is None and r["status"] != "skipped" for r in rows)
+    assert [t["key"] for t in jobs_svc.tabs(idx, CLOSED)] == ["recommended", "inprogress", "notscored", "applied"]
 
 
 def test_progress_words_in_progress_rows(idx, data):

@@ -3,7 +3,7 @@ import { NotFoundPage } from "./NotFoundPage";
 import { TodayPage } from "../features/today/TodayPage";
 import { AppShell } from "./AppShell";
 
-// Screens land slice by slice (docs/UI.md). Paths follow the mockup's links between artboards.
+// Screens land slice by slice (docs/_archive/UI.md). Paths follow the mockup's links between artboards.
 export const routes: RouteObject[] = [
   {
     path: "/",

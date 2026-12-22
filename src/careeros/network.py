@@ -2,6 +2,8 @@
 
 Input is LinkedIn's own data export (Settings -> Data privacy -> Get a copy of your data -> Connections), which the
 candidate downloads themselves: career-os never touches LinkedIn. Stored in gitignored `data/network.json`.
+Since December 2026 the export has no Company/Position: rows are kept (name + URL), and referral-first links a
+LinkedIn people search instead. Company matching works only on an older export.
 Companies match by `company_policy.Policy.company_key` (normalized name + `companies.yaml: company_caps` aliases).
 """
 from __future__ import annotations
@@ -26,7 +28,7 @@ def network_path(s: Settings) -> Path:
 
 
 def parse_connections_csv(path: Path) -> list[dict[str, str]]:
-    """Rows with a company. LinkedIn prefixes the header with a few notes lines; skip to `First Name,...`."""
+    """Rows with a name or URL. LinkedIn prefixes the header with a few notes lines; skip to `First Name,...`."""
     if path.suffix.lower() == ".zip":  # LinkedIn's export as downloaded: read the member, never extract
         import zipfile
         try:
@@ -46,9 +48,9 @@ def parse_connections_csv(path: Path) -> list[dict[str, str]]:
     out = []
     for r in csv.DictReader(io.StringIO("\n".join(lines[start:]))):
         row = {k: (r.get(col) or "").strip() for k, col in _COLS.items()}
-        if not row["company"]:
-            continue
         name = f"{(r.get('First Name') or '').strip()} {(r.get('Last Name') or '').strip()}".strip()
+        if not (name or row["url"]):
+            continue
         out.append({"name": name, **row})
     return out
 
@@ -78,6 +80,8 @@ def match_jobs(jobs: Iterable[dict[str, Any]], connections: Iterable[dict[str, s
     """Jobs with >= 1 connection at the same company, best fit first."""
     by_co: dict[str, list[dict[str, str]]] = {}
     for c in connections:
+        if not c.get("company"):
+            continue
         by_co.setdefault(company_key(c["company"]), []).append(
             {"name": c["name"], "position": c.get("position", ""), "url": c.get("url", "")})
     out = [{**{k: j.get(k) for k in ("job_id", "company", "title", "status", "fit")},

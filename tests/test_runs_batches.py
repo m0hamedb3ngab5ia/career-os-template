@@ -1,5 +1,5 @@
-"""Batch model + preview (slice 7): per-job eligibility for a stop point, ranking, the hard rules (Tier A never
-auto-submitted, LinkedIn never automated, apply one job per run), and the batch file."""
+"""Batch model + preview (slice 7): per-job eligibility for a stop point, ranking, the hard rules (LinkedIn never
+automated, apply one job per run), and the batch file."""
 from __future__ import annotations
 
 import json
@@ -60,17 +60,22 @@ def test_eligibility_depends_on_stop_point(settings):
     assert ex[unqa]["reason"] == "qa not passed"
 
 
-def test_tier_a_is_never_submitted(settings):
-    allow_submit(settings)
+def test_tier_a_submit_follows_the_allow_list(settings):
+    """User decision 2026-12-10: no hard-coded Tier A block; runs.auto_submit decides. A job still waiting in
+    needs_review (documents not approved) never auto-submits."""
+    allow_submit(settings)  # allow: [tier_b]
     s = Store(settings)
-    a = put(s, add_job(s, 1, company="Acme"), "needs_review", tier="A", qa=True)
+    a = put(s, add_job(s, 1, company="Acme"), "prepared", tier="A", qa=True)
     b = put(s, add_job(s, 2, company="Other"), "prepared", tier="B", qa=True)
     out = batches.preview(settings, [a, b], "submit", now=NOW)
     sel = by_id(out["selected"])
-    assert sel[a]["auto_submit"] is False and "tier_a" in sel[a]["submit_reason"]
+    assert sel[a]["auto_submit"] is False and sel[a]["submit_reason"] == "no allow rule matches"
     assert sel[b]["auto_submit"] is True
-    runs = {r["job_ids"][0]: r for r in batches.job_runs(out)}
-    assert runs[a]["auto_submit"] is False and runs[b]["auto_submit"] is True
+    settings.pipeline["runs"]["auto_submit"]["allow"] = ["tier_a", "tier_b"]
+    r = put(s, add_job(s, 3, company="Third"), "needs_review", tier="A", qa=True)
+    sel = by_id(batches.preview(settings, [a, r], "submit", now=NOW)["selected"])
+    assert sel[a]["auto_submit"] is True and sel[a]["submit_reason"] == "allowed: tier_a"
+    assert sel[r]["auto_submit"] is False and "needs_review" in sel[r]["submit_reason"]
 
 
 def test_submit_verdict_only_for_jobs_already_at_apply(settings):
@@ -169,13 +174,12 @@ def test_stops_reject_bad_input(settings):
         batches.preview(settings, [a], "fill", now=NOW, stops={"other": "fill"})
 
 
-def test_tier_a_submit_is_lowered_to_fill(settings):
+def test_tier_a_submit_is_not_lowered(settings):
     allow_submit(settings)
     s = Store(settings)
     a = put(s, add_job(s, 1), "prepared", tier="A", qa=True)
     r = batches.preview(settings, [a], "prepare", now=NOW, stops={a: "submit"})["selected"][0]
-    assert r["stop_at"] == "fill" and "tier_a" in r["cap"]
-    assert r["auto_submit"] is False and r["submit_reason"] == r["cap"]
+    assert r["stop_at"] == "submit" and "cap" not in r
 
 
 def test_linkedin_submit_is_lowered_to_prepare(settings):
@@ -224,16 +228,3 @@ def test_flagged_posting_is_excluded_whatever_its_stop(settings):
     (s.job_dir(a) / "flags.json").write_text(json.dumps({"injection_suspected": True}))
     out = batches.preview(settings, [a], "prepare", now=NOW, stops={a: "submit"})
     assert out["selected"] == [] and "injection" in out["excluded"][0]["reason"]
-
-
-@pytest.mark.unit
-def test_named_jobs_count_as_ticked_and_start_ticks_them(settings):
-    """#144 decision: Start pipeline review takes the Jobs-table row selection, not the persisted REQ-104 tick."""
-    s = Store(settings)
-    jid = put(s, add_job(s, 1), "scored")
-    s.set_selected([jid], False)
-    out = batches.preview(settings, [jid], "prepare", now=NOW)
-    assert [r["job_id"] for r in out["selected"]] == [jid], out["excluded"]
-    assert not s.is_selected(jid)  # a preview never ticks
-    batches.create(settings, [jid], "prepare", now=NOW)
-    assert s.is_selected(jid)  # Start ticks it, so the driver's mid-run untick check still applies

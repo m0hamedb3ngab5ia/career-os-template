@@ -160,6 +160,7 @@ unsupported even with a cited id.
    non-pinned bullet rather than adding one).
    Bullets flagged `weak: true` are used only when no other bullet covers that requirement or the entry
    would otherwise have no bullet.
+   Bullets that share a `group:` tell the same work; a résumé shows at most one of them (QA `same_work`).
 3. Between a bullet's `text` and its `variants`, pick the one that best matches the tech bullet formula
    (verb first, technical what, scale, technology named) and fits 15-28 words; use `variants.short` when the
    page is tight. Never write a new variant; never change a number, tool or verb.

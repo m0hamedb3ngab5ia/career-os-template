@@ -6,7 +6,7 @@ import pytest
 
 from careeros.cli import main
 from careeros.config import Settings
-from careeros.hard_filters import hard_filters, min_years_required, pay_exempts_location
+from careeros.hard_filters import hard_filters, min_years_required, pay_exempts_location, reasons
 from careeros.store import Store
 from conftest import make_temp_root
 
@@ -97,6 +97,48 @@ def test_cli_pass_writes_nothing(tmp_path):
     root, d = _job(tmp_path)
     assert main(["--root", str(root), "job", "filters", "job000000001"]) == 0
     assert not (d / "score.json").exists()
+
+
+@pytest.mark.parametrize("text,years", [
+    ("WHAT YOU'LL BRING:\n - 7+ years building and scaling backend systems", 7),
+    ("Three to five years of experience building production software", 3),
+    ("At least five years of experience in a data engineering role", 5),
+    ("Five (5) years of experience with Java", 5),
+    ("Who we look for: 5+\xa0years building\xa0production systems", 5),
+    ("5+ years in production support, site reliability or DevOps", 5),
+    ("You: Have 6+ years in data or analytics engineering", 6),
+    ("- 7+ years as a software engineer", 7),
+    ("4+ years of fullstack engineering skills with deep expertise", 4),
+    ("A BS or MS with 4+ years, or a PhD with 2+ years, of experience in data science", 4),
+    ("Software development experience: 4+ years with a Bachelor's degree or 2+ years with a Master's", 4),
+    ("5 or more years working with distributed systems", 5),
+    ("Minimum of 4 years building APIs", 4),
+    ("3-5 years in a backend role", 3),
+    ("Nice to have:\n8+ years with Kafka\nWhat you'll bring:\n4+ years with Python", 4),
+])
+def test_years_are_found_in_other_common_wordings(text, years):
+    assert min_years_required(text) == years
+
+
+@pytest.mark.parametrize("text", [
+    "between zero and four years of experience in software development",
+    "Between zero and 4 years of experience",
+    "zero to three years of experience",
+    "Up to 5 years of experience",
+    "Less than five years of experience",
+    "Time off increases one week every five years",
+    "We have been serving researchers for 7 years, but we act like a start up",
+    "one of Inc.'s Best Workplaces 3 years in a row",
+    "Our founders spent 10+ years building search at Acme",
+    "Your options vest over 4 years with a one-year cliff",
+    "Preferred qualifications\n8+ years of experience in datacenter infrastructure management",
+    "Minimum of 5 years of frontend engineering experience preferred",
+    "A company with 10+ years in business",
+    "Revenue has grown for 5+ years",
+    "the stability and expertise of Acme's 30+ years in trading",
+])
+def test_other_mentions_of_years_are_not_a_requirement(text):
+    assert not min_years_required(text)  # None or 0: never a skip
 
 
 @pytest.mark.parametrize("text", [
@@ -298,3 +340,82 @@ def test_preferred_offices_never_crashes_on_bare_state_codes(settings: Settings,
     from careeros.hard_filters import preferred_offices
     _never(settings)
     preferred_offices(settings, location)
+
+
+# ---- pay_senior (REQ-166): pay as a seniority signal when the posting states no years ----
+
+_SENIOR = "Build the inference stack. You will own systems end to end."
+
+
+@pytest.mark.parametrize("kw,bands,fail", [
+    # OpenAI senior: no years stated, $347K min, company early-career band $180K -> flagged
+    ({"company": "OpenAI", "title": "Software Engineer, Inference", "description_text": _SENIOR,
+      "salary_min": 347000, "salary_max": 445000}, {"openai": 180000}, True),
+    # OpenAI Emerging Talent: early-career title, "0-1 years" -> never flagged by pay
+    ({"company": "OpenAI", "title": "Software Engineer, Applied Emerging Talent (2027)",
+      "description_text": "0-1 years of industry experience.", "salary_min": 180000}, {"openai": 180000}, False),
+    # Jane Street-style new grad, high pay, no company band -> exempt
+    ({"company": "Jane Street", "title": "Software Engineer, New Grad", "description_text": _SENIOR,
+      "salary_min": 250000}, {}, False),
+    # no band, non-early title above the ceiling -> flagged
+    ({"company": "Acme AI", "title": "Software Engineer", "description_text": _SENIOR, "salary_min": 250000}, {}, True),
+    # no band, under the ceiling -> fine
+    ({"company": "Acme AI", "title": "Software Engineer", "description_text": _SENIOR, "salary_min": 200000}, {}, False),
+    # within ratio of the company band, under the ceiling -> fine
+    ({"company": "OpenAI", "title": "Software Engineer", "description_text": _SENIOR, "salary_min": 219000},
+     {"openai": 180000}, False),
+    # the ceiling is hard: a high company band does not lift it (user 2026-12-22)
+    ({"company": "OpenAI", "title": "Software Engineer", "description_text": _SENIOR, "salary_min": 230000},
+     {"openai": 180000}, True),
+    # exactly at the ceiling -> flagged
+    ({"company": "Acme AI", "title": "Software Engineer", "description_text": _SENIOR, "salary_min": 220000}, {}, True),
+    # stated years do not lift the ceiling either
+    ({"company": "OpenAI", "title": "Software Engineer", "description_text": "1+ years of experience with Python.",
+      "salary_min": 347000}, {"openai": 180000}, True),
+    # stated years still beat the company ratio below the ceiling
+    ({"company": "OpenAI", "title": "Software Engineer", "description_text": "1+ years of experience with Python.",
+      "salary_min": 215000}, {"openai": 120000}, False),
+    # no salary -> unaffected
+    ({"company": "Acme AI", "title": "Software Engineer", "description_text": _SENIOR}, {}, False),
+    # non-USD -> skipped
+    ({"company": "Acme AI", "title": "Software Engineer", "description_text": _SENIOR, "salary_min": 300000,
+      "salary_currency": "GBP"}, {}, False),
+])
+def test_pay_senior(settings, kw, bands, fail):
+    assert ("pay_senior" in hard_filters(settings, _posting(**kw), bands=bands)) is fail
+
+
+def test_pay_senior_off_and_configurable(settings):
+    p = _posting(title="Software Engineer", description_text=_SENIOR, salary_min=250000)
+    settings.targets["seniority"]["pay"] = {"max_salary_min": 300000}
+    assert hard_filters(settings, p, bands={}) == []
+    settings.targets["seniority"]["pay"] = {"enabled": False}
+    assert hard_filters(settings, _posting(description_text=_SENIOR, salary_min=900000), bands={}) == []
+
+
+def test_pay_senior_reads_company_band_from_stored_jobs(settings):
+    store = Store(settings)
+    store.jobs_dir.mkdir(parents=True, exist_ok=True)
+    for jid, title, lo in [("job0000000a1", "Software Engineer, New Grad", 150000),
+                           ("job0000000a2", "Software Engineer, Infra", 400000)]:
+        (store.jobs_dir / jid).mkdir()
+        (store.jobs_dir / jid / "posting.json").write_text(json.dumps(
+            _posting(job_id=jid, company="Acme Robotics", title=title, salary_min=lo)))
+    # band 150K x 1.4 = 210K: a 215K no-years role is flagged although the global ceiling is 220K
+    p = _posting(title="Software Engineer", description_text=_SENIOR, salary_min=215000)
+    assert hard_filters(settings, p) == ["pay_senior"]
+    why = reasons(settings, p, ["pay_senior"])[0]
+    assert "$215K" in why and "$150K" in why and "1.4" in why
+
+
+def test_pay_senior_band_uses_description_markers_and_normalised_names(settings):
+    store = Store(settings)
+    store.jobs_dir.mkdir(parents=True, exist_ok=True)
+    jd = store.jobs_dir / "job0000000b1"
+    jd.mkdir()
+    # early-career only by description ("0-1 years"), company stored with a suffix
+    jd.joinpath("posting.json").write_text(json.dumps(_posting(
+        job_id="job0000000b1", company="Acme Robotics, Inc.", title="Software Engineer",
+        description_text="0-1 years of experience.", salary_min=150000)))
+    p = _posting(company="Acme Robotics", title="Software Engineer", description_text=_SENIOR, salary_min=215000)
+    assert hard_filters(settings, p) == ["pay_senior"]

@@ -1,16 +1,15 @@
 """One job's pipeline for Job detail: the stage it is at, the single next action the UI offers (Start, Continue,
 Approve & continue), why nothing can run, and what a needs_review job is waiting on.
 
-The rules are the runner's (careeros.runs.runner.eligibility, policy.is_tier_a): this module reads the job files
+The rules are the runner's (careeros.runs.runner.eligibility, policy): this module reads the job files
 and names the button; `careeros run <kind> --job <id>` decides again before anything is called. A Tier A job is
-never refused: its apply stage runs assisted (the runner passes CAREEROS_AUTO_SUBMIT=0), so the run fills and
-stages the form and the candidate reviews and submits; a run never submits Tier A.
+never refused: from needs_review its apply stage runs assisted (the runner passes CAREEROS_AUTO_SUBMIT=0), so the run
+fills and stages the form and the candidate reviews and submits.
 """
 from __future__ import annotations
 
 from typing import Any, Literal, TypedDict
 
-from careeros.runs.policy import is_tier_a
 from careeros.runs.runner import HANDS_OFF_OUTCOMES, eligibility
 
 STAGES = ("score", "prepare", "qa", "review", "apply")
@@ -18,9 +17,8 @@ Action = Literal["start", "continue", "approve_continue"]
 ACTIONS: tuple[Action, ...] = ("start", "continue", "approve_continue")
 LABELS: dict[str, str] = {"start": "Start pipeline", "continue": "Continue pipeline",
                           "approve_continue": "Approve & continue",
-                          "stage_review": "Prepare & stage for review"}  # Tier A apply (assisted)
-TIER_A_NOTE = "Tier A: the run fills and stages the form; you review and submit."
-STAGE_NOTE = "auto_submit is off: the run fills and stages the form; you review and submit."
+                          "stage_review": "Prepare & stage for review"}  # apply the run will not submit (assisted)
+STAGE_NOTE = "Auto-submit does not cover this job: the run fills and stages the form; you review and submit."
 APPLY_STAGED = "Application staged in the browser: review and submit it yourself"
 # HANDS_OFF_OUTCOMES (runner): apply_session.json outcomes after which nothing runs again, a human finishes.
 APPROVE_NOTE = "Approved for apply from the UI"
@@ -75,6 +73,7 @@ ACTION_TEXT = {  # open Action Item type -> the next step
     "injection_suspected": "Check the posting for hidden instructions",
     "send_linkedin": "Send a LinkedIn message", "send_email": "Send an email",
     "referral": "Ask your connection for a referral",
+    "referral_ready": "Referral came through: submit the application",
 }
 
 
@@ -153,12 +152,12 @@ def compute_state(status: str | None, score: dict[str, Any] | None, prepare: dic
                   active_run_id: str | None = None, apply_session: dict[str, Any] | None = None,
                   queued_in_run: str | None = None, auto_submit: bool = False,
                   failures: FailureInfo | None = None) -> PipelineState:
-    """Pure: the job's files in, the stage / next action / blocked reason out. `auto_submit` is the config switch
-    (runs.auto_submit.enabled); while it is off every apply is labelled as staging for review (the run never submits)
+    """Pure: the job's files in, the stage / next action / blocked reason out. `auto_submit` is whether the runs.auto_submit
+    policy may submit THIS job (enabled, tier incl. tracker override, allow/manual); while it is false every apply is labelled as staging for review (the run never submits)
     and the UI chains prepare into a plain `continue` apply, never past the Approve gate."""
     status = status or "found"
     score, prepare, session = score or {}, prepare or {}, apply_session or {}
-    has_score, qa_pass, tier_a = bool(score), bool(prepare.get("qa_pass")), is_tier_a(score.get("tier"))
+    has_score, qa_pass = bool(score), bool(prepare.get("qa_pass"))
     st: PipelineState = {"stage": STAGE_OF_STATUS.get(status, "apply"), "next_action": None, "next_label": None,
                          "next_kind": None, "force": False, "blocked_reason": None, "note": None,
                          "auto_submit": auto_submit,
@@ -172,9 +171,9 @@ def compute_state(status: str | None, score: dict[str, Any] | None, prepare: dic
             if failures.get("excluded"):  # the runner skips it (runs/service.py): Reset failures runs it again
                 st["blocked_reason"] = (f"Failed {failures['count']} times (last: {failures.get('last_outcome')}): "
                                         "runs skip this job until you reset its failures")
-        if kind == "apply" and (tier_a or not auto_submit):  # the run stages the form, the candidate submits
-            st["note"] = TIER_A_NOTE if tier_a else STAGE_NOTE
-            if tier_a or action == "continue":  # the Approve gate keeps its label for B/C: the human approves docs
+        if kind == "apply" and not auto_submit:  # the run stages the form, the candidate submits
+            st["note"] = STAGE_NOTE
+            if action == "continue":  # the Approve gate keeps its label for B/C: the human approves docs
                 st["next_label"] = LABELS["stage_review"]
         return st
 
@@ -229,10 +228,32 @@ def open_action_items(settings: Any, job_id: str) -> list[dict[str, Any]]:
             if str(i.get("JobID") or "") == job_id and str(i.get("What to do") or "").strip()]
 
 
+def _may_auto_submit(settings: Any, store: Any, job_id: str, raw: dict[str, Any]) -> bool:
+    """Would the runs.auto_submit policy let a run submit this job (tier with tracker override; safety is checked at
+    apply time, so assumed pass here)? Same rules as the runner's `auto_submit_verdict`."""
+    from careeros.runs.policy import AutoSubmitPolicy, auto_submit_decision
+    from careeros.runs.runner import tracker_override
+
+    policy = AutoSubmitPolicy.from_config(raw)
+    if not policy.enabled:
+        return False
+    tier_override, manual_why = tracker_override(settings, job_id)
+    if manual_why:
+        return False
+    score = store._read(job_id, "score.json") or {}
+    company = ""
+    try:
+        company = str(store.load_posting(job_id).company or "")
+    except Exception:  # noqa: BLE001
+        pass
+    job = {"tier": tier_override or score.get("tier"), "fit": score.get("fit"), "category": score.get("category"),
+           "dream": settings.is_dream(company), "safety_pass": True}
+    return auto_submit_decision(job, policy)[0]
+
+
 def pipeline_state(settings: Any, job_id: str, rc: Any) -> PipelineState:
     """GET /jobs/{id}/pipeline: compute_state over the job's files, the tracker's open items and the running run."""
     from careeros.runs.config import load_runs_config
-    from careeros.runs.policy import AutoSubmitPolicy
     from careeros.store import Store
     from careeros.runs.failures import Failures
     from careeros.runs.policy import load_retry_config
@@ -242,7 +263,7 @@ def pipeline_state(settings: Any, job_id: str, rc: Any) -> PipelineState:
     _job(settings, job_id)  # LookupError -> 404
     store = Store(settings)
     raw = load_runs_config(settings).raw
-    auto_submit = AutoSubmitPolicy.from_config(raw).enabled
+    auto_submit = _may_auto_submit(settings, store, job_id, raw)
     args = (store.get_status(job_id), store._read(job_id, "score.json"), store._read(job_id, "prepare.json"),
             store._read(job_id, "qa.json"), open_action_items(settings, job_id), rc.active_run_for(job_id))
     kw = dict(apply_session=store._read(job_id, "apply_session.json"), queued_in_run=rc.queued_in_run(job_id),

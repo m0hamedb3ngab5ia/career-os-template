@@ -25,7 +25,7 @@ broken YAML, unknown bullet ids, tools. Readiness must-items block applying unti
 - `profile/standard_answers.yaml`: work authorization, sponsorship, EEO, pronouns, address, links, and
   how-did-you-hear (with `prefer:` keywords that pick the dropdown option).
 - `config/targets.yaml`: `categories` (roles), `location`, salary floors, `industries`.
-- `config/companies.yaml`: `blocklist` (include your employer) and `dream_list` (Tier A, you submit these).
+- `config/companies.yaml`: `blocklist` (include your employer) and `dream_list` (Tier A: full prep, outreach first).
 - `config/categories.yaml: bullet_priority` per category; `profile/confidential_terms.yaml`.
 - Optional: 2-5 writing samples in `profile/voice/samples/`, then `/learn-voice`.
 
@@ -54,20 +54,13 @@ and scam gate, caps, ranking, retries, the fill plan. Ghost checks only open an 
 via `careeros safety ghost-items`) for scored jobs worth preparing; a very old post needs a weak description or no
 pay range too, not just age. AI runs only in score, prepare, QA and essay answers.
 
-**Knobs:**
-- How many: `pipeline.yaml: runs.preset` (small, medium, large, max, custom) and `runs.presets.*`;
-  `targets.yaml: volume.max_applications_per_day`, `max_per_company_per_90_days`; `runs.prepare.stop_at_daily_cap`.
-- Which: `targets.yaml: categories.primary|secondary|excluded`, `thresholds.min_fit_to_prepare`,
-  `thresholds.tier_a_min_fit`, `tier_rules`, `industries`.
-- Review or fill-only: `targets.yaml: tiers.<A|B|C>.review_required` (parts you must look at first);
-  `categories.yaml: new_category_reviews_remaining` (first outputs of a new category always get reviewed).
-- Auto-submit (off by default, opt in): `targets.yaml: tiers.B.auto_submit`, `tiers.C.auto_submit`,
-  `safety.auto_submit_ats`, `safety.pause_auto_submit` (true stops every auto-submit), and
-  `pipeline.yaml: runs.auto_submit.enabled|allow|manual` for runs.
+**Knobs** (say what you want; Claude edits the YAML): how many (`runs.preset`, `volume.max_applications_per_day`),
+which jobs (`targets.yaml: categories`, `thresholds`), what you review first (`tiers.<A|B|C>.review_required`), and
+whether a tier auto-submits (`tiers.<A|B|C>.auto_submit`, off by default; `safety.pause_auto_submit: true` stops all).
 
-**Needs your yes:** each Tier A job, any job with `review_required` parts, any QA failure, every Action Item
+**Needs your yes:** any job whose tier lists `review_required` parts (Tier A does by default), any QA failure, every Action Item
 (unknown question, captcha, legal or salary question), and the final submit unless you opted in above.
-Tier A never auto-submits. Submit is clicked at most once per job.
+Tier A auto-submits only if `tiers.A.auto_submit` and `runs.auto_submit` allow it. Submit is clicked at most once per job.
 
 ## 3. History and status
 
@@ -80,6 +73,11 @@ You say "what's the status?" or "what needs me?"; Claude runs the matching comma
 - "Show me my status": Claude runs `careeros view`, local pages as tabs: Setup checklist (until setup is done, then Documents: résumés, saved answers, writing samples), Jobs (what needs you, jobs by stage), Applications.
 
 ## 4. After applying
+
+Post-apply autopilot: when a batch submits anything, Claude starts three sub-agents unasked (once per batch):
+outreach drafts + due follow-ups for each job just applied to, `/inbox-sync`, and the next job search (scout,
+then scoring). Nothing is sent without your yes per item. Ask "retro" for the
+whole-process retro (`careeros telemetry retro`): slowest stage, fill failures, QA scores, follow-up coverage, replies by channel.
 
 - `/find-contacts <id>` then `/draft-outreach <id>`: drafts only; you send, nothing touches LinkedIn.
 - Follow-ups: the drafts include 7-day and 14-day notes; `/today` and Action Items surface what is due.
@@ -104,4 +102,4 @@ You say it; Claude edits files or runs existing commands (no special commands ex
 All state is files: `data/` (jobs, runs), `profile/`, `config/` and the tracker. Nothing lives only in a chat.
 Open any Claude chat in the repo and say "where are we?"; Claude runs `/today` and tells you what needs you and
 what is in flight.
-For unattended runs and scheduling see GETTING_STARTED.md, "Unattended runs" and `docs/COMMANDS.md`.
+Unattended runs and scheduling: GETTING_STARTED.md, "Unattended runs" and `docs/COMMANDS.md`.

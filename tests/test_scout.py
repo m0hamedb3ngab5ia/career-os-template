@@ -208,7 +208,9 @@ def test_prefilter_new_grad_max_post_age_days(example_settings):
 
     pf = Prefilter(example_settings)
     for t in ("Software Engineer, New Grad", "Graduate Software Engineer (2027 Start)", "Entry-Level Software Engineer",
-              "Software Engineer - University Graduate", "Early Career Software Engineer", "New College Grad SWE"):
+              "Software Engineer - University Graduate", "Early Career Software Engineer", "New College Grad SWE",
+              "Software Engineer, Applied Emerging Talent (2027)", "Software Engineer, AI Residency", "Software Engineer I",
+              "Software Engineer (C++ or Python) \u2013 2027 Grads", "Software Developer - 2026 Graduates"):
         assert pf.check(grad(t, 45))[0], t  # new-grad titles get the longer window
         assert pf.check(grad(t, 70))[1:2] == ("age",), t
     assert pf.check(grad("Software Engineer", 45))[1:2] == ("age",)  # everything else keeps 14 days
@@ -218,6 +220,15 @@ def test_prefilter_new_grad_max_post_age_days(example_settings):
     sc["max_post_age_days"] = 14
     sc.pop("new_grad_max_post_age_days")
     assert Prefilter(example_settings).check(grad("Software Engineer, New Grad", 45))[1:2] == ("age",)  # unset = same
+
+
+def test_prefilter_dream_company_skips_age_window(example_settings):
+    """Dream firms keep reqs open for months; a posting still on their board is kept however old (user 2026-12-16)."""
+    example_settings.targets.setdefault("scout", {})["max_post_age_days"] = 45
+    example_settings.companies["dream_list"] = ["Initech"]
+    pf = Prefilter(example_settings)
+    assert pf.check(_dated(120, company="Initech"))[0]
+    assert pf.check(_dated(120, company="Acme"))[1:2] == ("age",)
 
 
 def test_prefilter_work_modes(example_settings):
@@ -251,3 +262,7 @@ def test_run_scout_saves_funnel(settings, monkeypatch):
     doc = json.loads((settings.paths["seen_file"].parent / "scout_last.json").read_text())
     assert doc["new"] == 3 and doc["stored"] == 1 and doc["at"]
     assert doc["filtered"]["seniority"] == 1 and doc["filtered"]["work_mode"] == 1 and doc["filtered"]["location"] == 0
+    from careeros import scout_health
+    (run,) = [json.loads(x) for x in scout_health.path(settings).read_text().splitlines()]
+    assert run["boards"] == [{"company": "Acme", "ats": "greenhouse", "status": "ok", "error": "",
+                              "fetched": 3, "new": 3}]

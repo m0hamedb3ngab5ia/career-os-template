@@ -56,14 +56,12 @@ def cli(root: Path, env: dict[str, str], *args: str) -> subprocess.CompletedProc
                           env=env, timeout=120, cwd=root)
 
 
-def add_job(root: Path, n: int, status: str = "scored", fit: int = 80, decision: str | None = "prepare",
-            selected: bool = True) -> str:
+def add_job(root: Path, n: int, status: str = "scored", fit: int = 80, decision: str | None = "prepare") -> str:
     store = Store(Settings.load(root))
     p = Posting(company=f"Co{n}", title="Backend Software Engineer", ats="greenhouse", ats_job_id=f"r{n}",
                 url=f"https://boards.greenhouse.io/co/jobs/{n}", description_text="python apis " * 40,
                 posted_at=(datetime.now(timezone.utc) - timedelta(hours=60 + n)).isoformat())
     store.save_posting(p)
-    store.set_selected([p.job_id], selected)
     if decision:
         (store.job_dir(p.job_id) / "score.json").write_text(json.dumps(
             {"job_id": p.job_id, "decision": decision, "fit": fit, "category": "swe_backend", "tier": "C"}))
@@ -190,26 +188,23 @@ def test_e2e_012_01_hidden_injection_is_flagged_and_blocks_prepare_until_cleared
     assert status_of(root, jid) == "queued"
 
 
-def test_e2e_req_104_only_selected_jobs_are_prepared(root, env):
-    """REQ-104: new postings are unselected; `run prepare` prepares only ticked jobs and legacy jobs (no flag);
-    `--job X` counts as selecting X; `job unselect` takes a job out of future runs."""
-    a, b, c, legacy = (add_job(root, n, selected=False) for n in (1, 2, 3, 4))
-    (root / "data" / "jobs" / legacy / "flags.json").unlink()
-    r = cli(root, env, "job", "select", a, "nope")
-    assert r.returncode == 1 and "nope" in r.stderr, r.stdout + r.stderr
-    assert cli(root, env, "job", "select", a, b).returncode == 0
-    assert cli(root, env, "job", "unselect", b).returncode == 0
+def test_a_scouted_and_scored_job_is_prepared_with_no_extra_step(root, env):
+    """DEC-029: no tick. A job held for a reason that is gone (an open company slot, an old invisible-character flag)
+    is freed by the run itself; a job the user rejected stays rejected."""
+    plain, deferred, rejected, flagged = (add_job(root, n) for n in (1, 2, 3, 4))
+    store = Store(Settings.load(root))
+    for jid in (deferred, rejected):
+        path = store.job_dir(jid) / "score.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "skip_reason": "company_cap"}))
+    store.set_status(deferred, "skipped", "company_cap: 2 of 2 in 90 days")
+    store.set_status(rejected, "skipped", "user: pay band too senior")
+    store._write(flagged, "flags.json", {"injection_suspected": True, "injection_cleared_at": None,
+                                         "injection_reasons": ["zero-width/bidi char U+200B"], "selected": False})
+    assert cli(root, env, "run", "prepare", "--dry-run").returncode == 0
+    assert status_of(root, deferred) == "skipped"  # a preview changes nothing
     r = cli(root, env, "run", "prepare")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert [status_of(root, j) for j in (a, b, c, legacy)] == ["queued", "scored", "scored", "queued"]
-
-    r = cli(root, env, "run", "prepare", "--job", c, "--dry-run")  # a preview never ticks: reports "not selected"
-    assert r.returncode == 2 and "not selected" in r.stderr, r.stdout + r.stderr
-    assert json.loads((root / "data" / "jobs" / c / "flags.json").read_text())["selected"] is False  # no side effect
-    r = cli(root, env, "run", "prepare", "--job", c)
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert status_of(root, c) == "queued"
-    assert json.loads((root / "data" / "jobs" / c / "flags.json").read_text())["selected"] is True
+    assert [status_of(root, j) for j in (plain, deferred, rejected, flagged)] == ["queued", "queued", "skipped", "queued"]
 
 
 def test_e2e_011_01_similar_jobs_reuse_one_variant_with_no_tailor(root, env):

@@ -10,6 +10,7 @@ already applied, safety, prestige).
 | `title_senior`     | targets.yaml seniority.exclude_title_keywords in the title (scout filter `seniority`) |
 | `location_blocked` | targets.yaml location.blocked_countries (scout filter `location`) |
 | `yoe_gt_<n>`       | a required (not preferred) minimum years of experience > seniority.max_years_required (default 3) |
+| `pay_senior`       | not early-career (scout NEW_GRAD / NEW_GRAD_TEXT) and USD salary_min >= seniority.pay.max_salary_min (hard ceiling), or, when no years are stated, > seniority.pay.company_ratio x the company's early-career median salary_min (REQ-166) |
 | `salary_below_min` | posted salary_max (USD or no currency) < candidate.min_base_usd |
 | `location_nonpreferred` | thresholds.min_fit_nonpreferred_location > 100 (never wanted) and every posting location is a US state outside `location.preferred` / `preferred_regions`; not remote when remote_ok, not pay-exempt; unparseable = no fail |
 
@@ -17,25 +18,36 @@ Not a fail: `pay_exempts_location` (structured salary_min, else the lowest base 
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
-from careeros.config import Settings
+from careeros.config import Settings, normalize_company
 
-# "6+ years", "at least 5 years", "5-7 years", "4 years'" followed by "experience" in the same clause
-_YEARS = re.compile(r"(?<![\d.])(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:-|–|to)\s*\d{1,2}\s*\+?)?\s*years?\b'?"
+# "6+ years", "at least five years", "5-7 years", "five (5) years", "4 years'"; the clause after it decides if it counts
+_WORDS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten".split())}
+_N = rf"(?:\d{{1,2}}|(?:{'|'.join(_WORDS)})\b)"
+_YEARS = re.compile(rf"(?:(?<![\d.])(?=\d)|\b(?=[a-z]))(?P<n>{_N})(?:\s*\(\d{{1,2}}\))?"
+                    rf"(?P<min>\s*(?:\+|plus\b|or more\b)?\s*(?:(?:-|\u2013|to\b|and\b)\s*{_N}\s*\+?)?)\s*years?\b'?"
                     r"(?P<tail>[^.;\n]{0,60})", re.I)
+# Without the word "experience" a number counts only when it is stated as a minimum or range ("7+ years") and work follows
+_AT_LEAST = re.compile(r"\b(at least|minimum(?: of)?|min\.?)\s*$", re.I)
+_WORK = re.compile(r"\s*(?:of|in|as|with|using|professional|relevant|hands-on|industry|\w+ing)\b", re.I)
+_NOT_WORK = re.compile(r"\s*(?:in a row|in (?:operation|the making)|with (?:us|the company)|running\b\s*$|"
+                       r"of (?:age|growth|runway|funding|service))", re.I)
+_CEILING = re.compile(r"\b(up to|less than|fewer than|under|within|every|after|last|past)\s*$", re.I)  # not a minimum
 _COMPANY = re.compile(r"\b(we|we've|our|us|has|founded|for|more than|over|building on)\b", re.I)  # company history, not a requirement
 _HISTORY = re.compile(r"\bof (investing|history)\b|\bin business\b", re.I)  # "30 years of investing experience"
 _OPT_HEAD = re.compile(r"\b(preferred|nice[- ]to[- ]haves?|bonus|plus)\b", re.I)
-_REQ_HEAD = re.compile(r"\b(required|requirements?|minimum|must|basic|qualifications|what you need|you have|you bring)\b",
+_REQ_HEAD = re.compile(r"\b(required|requirements?|minimum|must|basic|qualifications|what you need|you have|you bring|"
+                       r"you['\u2019]?ll (?:bring|need)|look(?:ing)? for|who you are|must[- ]haves?)\b",
                        re.I)
 _OPTIONAL = re.compile(r"\b(prefer\w*|nice to have|bonus|ideally|a plus)\b", re.I)
 
 
 def min_years_required(text: str) -> int | None:
     """Largest required minimum years of experience stated in `text`, or None. Clauses that say preferred / nice to
-    have / bonus, internship-only experience and years without "experience" never count."""
+    have / bonus, internship-only experience, ceilings ("up to 5 years") and company history never count."""
     found, optional = [], False
     for line in re.split(r"(?<=[.;])\s+|\n", text or ""):
         head = line.strip()
@@ -51,10 +63,17 @@ def min_years_required(text: str) -> int | None:
                 continue
             if _OPTIONAL.search(tail) or _OPTIONAL.search(line[max(0, m.start() - 25):m.start()]):
                 continue
-            if _COMPANY.search(line[max(0, m.start() - 30):m.start()]):  # "Acme has 20 years", "for 10 years we"
+            before = line[max(0, m.start() - 30):m.start()]
+            if _COMPANY.search(before.rsplit(":", 1)[-1]) or _CEILING.search(before):  # "Acme has 20 years"
                 continue
-            if re.search(r"\bexperience\b", tail) and "intern" not in tail:
-                found.append(int(m.group(1)))
+            minimum = m.group("min").strip() or _AT_LEAST.search(before)
+            work = _WORK.match(tail) if tail.strip() else "experience" in m.group("tail").lower()
+            if "intern" not in tail and (re.search(r"\bexperience\b", tail)
+                                         or (minimum and work and not _NOT_WORK.match(tail))):
+                w = m.group("n").lower()
+                n = _WORDS[w] if w in _WORDS else int(w)
+                if n <= 15 or "experience" in tail:  # "Acme's 30+ years in trading"
+                    found.append(n)
     return max(found) if found else None
 
 
@@ -180,7 +199,78 @@ def location_nonpreferred(settings: Settings, posting: dict[str, Any]) -> bool:
     return bool(states) and not ok.intersection(states)
 
 
-def hard_filters(settings: Settings, posting: dict[str, Any]) -> list[str]:
+_PAY_DEFAULTS = {"enabled": True, "company_ratio": 1.4, "max_salary_min": 220000}
+_BANDS: dict[str, tuple[int, dict[str, float]]] = {}  # jobs_dir -> (dir mtime_ns, bands)
+
+
+def _pay_cfg(settings: Settings) -> dict[str, Any]:
+    return {**_PAY_DEFAULTS, **((settings.targets.get("seniority") or {}).get("pay") or {})}
+
+
+def _usd_min(p: Any) -> float | None:
+    lo = p.salary_min
+    usd = str(p.salary_currency or "USD").upper() == "USD"
+    return float(lo) if usd and isinstance(lo, (int, float)) and lo > 0 else None
+
+
+def is_early_career(title: str, description: str = "") -> bool:
+    from careeros.scout import NEW_GRAD, NEW_GRAD_TEXT
+    return bool(NEW_GRAD.search(title or "") or NEW_GRAD_TEXT.search(description or ""))
+
+
+def early_career_bands(settings: Settings, store: Any = None, mid: bool = False) -> dict[str, float]:
+    """{normalize_company(company): median USD salary_min (`mid`: midpoint of min and max) of its early-career-titled
+    postings in data/jobs}. Cached per jobs dir until a job dir is added or removed."""
+    from statistics import median
+
+    from careeros.store import Store
+
+    jobs = (store or Store(settings)).jobs_dir
+    if not jobs.is_dir():
+        return {}
+    key, mtime = f"{jobs}|{mid}", jobs.stat().st_mtime_ns
+    if key in _BANDS and _BANDS[key][0] == mtime:
+        return _BANDS[key][1]
+    by: dict[str, list[float]] = {}
+    for f in jobs.glob("*/posting.json"):
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        lo, hi = d.get("salary_min"), d.get("salary_max")
+        if mid and isinstance(hi, (int, float)) and isinstance(lo, (int, float)) and hi >= lo >= 20000:
+            lo = (lo + hi) / 2
+        if (isinstance(lo, (int, float)) and lo > 0 and str(d.get("salary_currency") or "USD").upper() == "USD"
+                and is_early_career(str(d.get("title") or ""), str(d.get("description_text") or ""))):
+            by.setdefault(normalize_company(str(d.get("company") or "")), []).append(float(lo))
+    _BANDS[key] = (mtime, bands := {c: median(v) for c, v in by.items()})
+    return bands
+
+
+def pay_senior(settings: Settings, posting: dict[str, Any], bands: dict[str, float] | None = None) -> str | None:
+    """Reason text when pay says the role is above early career (REQ-166), else None. Never for early-career marked
+    postings. `max_salary_min` is a hard ceiling (user 2026-12-22); the company ratio below it only counts when the
+    posting states no years. A heuristic, so it is a visible, reversible skip at scoring."""
+    from careeros.models import Posting
+
+    cfg, p = _pay_cfg(settings), Posting.model_validate(posting)
+    lo = _usd_min(p)
+    if not cfg["enabled"] or lo is None or is_early_career(p.title, p.description_text):
+        return None
+    k = lambda n: f"${n / 1000:.0f}K"  # noqa: E731
+    cap = cfg["max_salary_min"]
+    if cap and lo >= float(cap):
+        return f"pay_senior: {k(lo)} min at or above the {k(float(cap))} early-career ceiling (seniority.pay.max_salary_min)"
+    if min_years_required(p.description_text) is not None:
+        return None
+    band = (early_career_bands(settings) if bands is None else bands).get(normalize_company(str(p.company or "")))
+    ratio = float(cfg["company_ratio"])
+    if band and lo > ratio * band:
+        return f"pay_senior: {k(lo)} min vs {p.company} early-career {k(band)} \u00d7{ratio:g}"
+    return None
+
+
+def hard_filters(settings: Settings, posting: dict[str, Any], bands: dict[str, float] | None = None) -> list[str]:
     from careeros.models import Posting
     from careeros.scout import Prefilter, scout_config
 
@@ -197,6 +287,8 @@ def hard_filters(settings: Settings, posting: dict[str, Any]) -> list[str]:
     yrs, cap = min_years_required(p.description_text), max_years(settings)
     if yrs is not None and yrs > cap:
         fails.append(f"yoe_gt_{cap}")
+    if pay_senior(settings, posting, bands):
+        fails.append("pay_senior")
     floor = (settings.targets.get("candidate") or {}).get("min_base_usd")
     usd = str(p.salary_currency or "USD").upper() == "USD"  # explicit other currency: not comparable, leave to the skill
     if usd and isinstance(p.salary_max, (int, float)) and floor and p.salary_max < floor:
@@ -263,6 +355,9 @@ def reasons(settings: Settings, posting: dict[str, Any], fails: list[str]) -> li
                                      "outside the preferred places and non-preferred locations are never wanted "
                                      "(thresholds.min_fit_nonpreferred_location above 100).",
             "salary_below_min": f"Salary: posted maximum {posting.get('salary_max')} is below the minimum base."}
+    if "pay_senior" in fails:
+        text["pay_senior"] = (f"Seniority: {pay_senior(settings, posting)}; pay marks it above early career "
+                              "(seniority.pay).")
     return [text.get(f) or f"Experience: requires {yrs}+ years, above the {max_years(settings)}-year limit; "
             "a dealbreaker, so fit is not scored." for f in fails]
 

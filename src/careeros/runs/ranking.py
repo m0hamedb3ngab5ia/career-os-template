@@ -4,6 +4,7 @@ score = freshness_weight * freshness            (1.0 under fresh_hours, then lin
       + dream_bonus        if the company is on the dream list
       + deadline_bonus     if the posting closes within deadline_days (and has not closed)
       + fit_weight * fit   prepare runs only (score runs have no fit yet)
+      (fit term is fit_weight * fit * pay factor, prepare and apply, when targets.yaml has a `pay:` section)
       + retry_bonus        a job whose last attempt failed (retried once, then an Action Item)
       + referral_weight * (lift - 1)   prepare only: a 1st-degree connection works there; lift = expected
                            offer odds if you ask for a referral vs applying cold (yield_model.referral_lift)
@@ -35,6 +36,7 @@ class Candidate:
     fit: int | None = None
     retry: bool = False
     referral_lift: float | None = None
+    pay: float | None = None  # pay factor (careeros.pay); None = not ranking by pay
 
 
 def age_bucket(posted: datetime | None, now: datetime, bucket_days: float) -> float:
@@ -87,10 +89,10 @@ def score_candidate(c: Candidate, w: dict[str, float], now: datetime, stage: str
         if 0 <= days <= w["deadline_days"]:
             total += w["deadline_bonus"]
             why.append(f"closes {c.closes_at.isoformat()} ({_fmt(w['deadline_bonus'])})")
-    if stage == "prepare" and c.fit is not None and w["fit_weight"]:
-        pts = round(c.fit * w["fit_weight"], 2)
+    if (stage == "prepare" or (stage == "apply" and c.pay is not None)) and c.fit is not None and w["fit_weight"]:
+        pts = round(c.fit * w["fit_weight"] * (1.0 if c.pay is None else c.pay), 2)
         total += pts
-        why.append(f"fit {c.fit} ({_fmt(pts)})")
+        why.append(f"fit {c.fit}{'' if c.pay is None else f' x pay x{c.pay:.3g}'} ({_fmt(pts)})")
     if stage == "prepare" and c.referral_lift and w.get("referral_weight"):
         pts = round(w["referral_weight"] * (c.referral_lift - 1), 2)
         total += pts
@@ -107,6 +109,8 @@ def rank(cands: list[Candidate], weights: dict[str, float], now: datetime, stage
         s, why = score_candidate(c, weights, now, stage)
         out.append({"job_id": c.job_id, "company": c.company, "title": c.title, "status": c.status, "fit": c.fit,
                     "score": s, "why": "; ".join(why)})
+        if c.pay is not None and c.fit is not None:
+            out[-1]["priority"] = round(c.fit * c.pay, 2)
     bucket = {c.job_id: age_bucket(c.posted_at, now, weights.get("age_bucket_days", 0)) for c in cands}
     out.sort(key=lambda r: (bucket[r["job_id"]], -r["score"], r["job_id"]))
     for i, r in enumerate(out, 1):
@@ -115,15 +119,15 @@ def rank(cands: list[Candidate], weights: dict[str, float], now: datetime, stage
 
 
 def fit_first_within_company(ranked: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep each company's positions in the global order, but fill them with that company's jobs by fit
-    (highest first), the same order the company gate hands out slots in. No-op when no job has a fit."""
+    """Keep each company's positions in the global order, but fill them with that company's jobs by priority
+    (fit, x pay when ranking by pay; highest first), the same order the company gate hands out slots in. No-op when no job has a fit."""
     if not any(r.get("fit") is not None for r in ranked):
         return ranked
     by_co: dict[str, list[dict[str, Any]]] = {}
     for r in ranked:
         by_co.setdefault(r["company"], []).append(r)
     for rows in by_co.values():
-        rows.sort(key=lambda r: (-(r.get("fit") or 0), r["rank"] if "rank" in r else 0, r["job_id"]))
+        rows.sort(key=lambda r: (-(r.get("priority") or r.get("fit") or 0), r["rank"] if "rank" in r else 0, r["job_id"]))
     taken = {co: iter(rows) for co, rows in by_co.items()}
     out = []
     for r in ranked:

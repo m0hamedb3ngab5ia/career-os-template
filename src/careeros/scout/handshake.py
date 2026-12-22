@@ -54,7 +54,7 @@ class HandshakeAdapter(Adapter):
     ats = "handshake"
 
     def fetch(self, board: dict[str, Any]) -> list[Posting]:
-        from careeros.apply.browser import cdp_url
+        from careeros.apply.browser import DEFAULT_CDP, background_page, ensure, profile_dir
         from careeros.config import get_settings
 
         try:
@@ -63,8 +63,13 @@ class HandshakeAdapter(Adapter):
             raise FetchError("handshake needs Playwright (the [fast-apply] extra)") from e
         try:
             with sync_playwright() as pw:
-                browser = pw.chromium.connect_over_cdp(board.get("cdp") or cdp_url(get_settings()))
-                page = browser.contexts[0].new_page()
+                cdp = board.get("cdp") or get_settings().paths.get("apply_cdp")
+                if not cdp:  # the dedicated profile: start it if it is down (only fills used to); a configured CDP is connect-only
+                    cdp = DEFAULT_CDP
+                    ensure(cdp, profile_dir(get_settings()), pw.chromium.executable_path)
+                cdp = str(cdp)
+                browser = pw.chromium.connect_over_cdp(cdp)
+                page = background_page(browser, browser.contexts[0])
                 try:
                     edges = search(page, board.get("queries") or ["software engineer"], int(board.get("pages") or 3))
                 finally:

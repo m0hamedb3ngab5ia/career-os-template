@@ -23,12 +23,12 @@ NOW = datetime(2026, 9, 26, 12, 0, tzinfo=timezone.utc)
 
 
 def add_job(store: Store, n: int, company="Acme", fit=80, decision="prepare", status="scored", hours_old=60,
-            category="swe_backend") -> str:
+            category="swe_backend", slug="") -> str:
     p = Posting(company=company, title=f"Backend Software Engineer {n}", ats="greenhouse", ats_job_id=f"id{n}",
+                source_slug=slug,
                 url=f"https://boards.greenhouse.io/x/jobs/{n}", description_text="apis " * 50,
                 posted_at=(NOW - timedelta(hours=hours_old)).isoformat())
     store.save_posting(p)
-    store.set_selected([p.job_id], True)  # REQ-104: ticked for runs
     if decision:
         (store.job_dir(p.job_id) / "score.json").write_text(json.dumps(
             {"job_id": p.job_id, "decision": decision, "fit": fit, "category": category, "tier": "C"}))
@@ -367,3 +367,173 @@ def test_run_prepare_passes_force_to_the_skill(settings, store, force):
     run_batch(settings, "prepare", budget_for(cfg, "prepare", max_jobs=1), cfg=cfg, invoke=spy,
               now=lambda: NOW, job_ids=[jid], force=force)
     assert len(seen) == 1 and seen[0].endswith(" --force") is force
+
+
+def test_freeing_held_jobs_failure_only_warns(settings, monkeypatch):
+    """A locked tracker while freeing held jobs must not cost the night's prepare run."""
+    import careeros.company_policy as company_policy
+
+    def boom(*a, **k):
+        raise OSError("tracker locked")
+
+    monkeypatch.setattr(company_policy, "requeue", boom)
+    store = Store(settings)
+    jid = add_job(store, 1)
+    fake = Fake(settings)
+    rec = batch(settings, "prepare", fake)
+    assert fake.calls == [jid]
+    assert any("company slot open again" in w and "tracker locked" in w for w in rec["warnings"])
+
+
+def test_a_user_rejected_skip_frees_the_company_slot(settings):
+    """score.json still says company_cap after the user said no: the user's note wins, the job is never requeued."""
+    from careeros.company_policy import DEFERRED_REASONS, load_records
+
+    store = Store(settings)
+    ids = [add_job(store, n) for n in (1, 2)]
+    for jid, note in zip(ids, ("user: pay band too senior", "company_cap: 2 of 2"), strict=True):
+        path = store.job_dir(jid) / "score.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "skip_reason": "company_cap"}))
+        store.set_status(jid, "skipped", note)
+    got = {r.job_id: r.skip_reason for r in load_records(settings)}
+    assert got[ids[0]] not in DEFERRED_REASONS and got[ids[1]] == "company_cap"
+
+
+def _say(store, jid, text):
+    f = store.job_dir(jid) / "posting.json"
+    f.write_text(json.dumps({**json.loads(f.read_text()), "description_text": text}))
+
+
+def test_prepare_skips_scored_jobs_that_ask_for_too_many_years(settings, store):
+    """Jobs scored before a filter fix are checked again, so an old miss is never prepared."""
+    bad, ok = add_job(store, 1, company="Acme", fit=95), add_job(store, 2, company="Globex")
+    _say(store, bad, "What you'll bring: 7+ years building backend systems")
+    fake = Fake(settings)
+    batch(settings, "prepare", fake)
+    assert fake.calls == [ok] and store.get_status(bad) == "skipped"
+    note = json.loads((store.job_dir(bad) / "status.json").read_text())["history"][-1]["note"]
+    assert note.startswith("yoe_gt_")
+    assert store._read(bad, "score.json")["fit"] == 95  # the score survives, so the skip can be undone
+
+
+def test_a_years_skip_the_user_undid_stays_undone(settings, store):
+    jid = add_job(store, 1)
+    _say(store, jid, "What you'll bring: 7+ years building backend systems")
+    batch(settings, "prepare", Fake(settings))
+    store.set_status(jid, "scored", "user wants this one")
+    fake = Fake(settings)
+    batch(settings, "prepare", fake)
+    assert fake.calls == [jid]
+
+
+def test_a_prepare_dry_run_skips_nothing(settings, store):
+    jid = add_job(store, 1)
+    _say(store, jid, "What you'll bring: 7+ years building backend systems")
+    cfg = load_runs_config(settings)
+    run_batch(settings, "prepare", budget_for(cfg, "prepare"), cfg=cfg, invoke=Fake(settings), now=lambda: NOW,
+              dry_run=True)
+    assert store.get_status(jid) == "scored"
+
+
+class Board:
+    """Fake board fetch: (ats, slug) -> the ats_job_ids still listed, or an exception to raise."""
+    def __init__(self, boards):
+        self.boards, self.calls = boards, []
+
+    def __call__(self, ats, slug):
+        self.calls.append((ats, slug))
+        got = self.boards[(ats, slug)]
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+
+def test_a_posting_gone_from_its_board_gives_its_slot_to_the_next_job(settings, store, monkeypatch):
+    from careeros.runs import service
+    gone, ok = add_job(store, 1, fit=95, slug="acme"), add_job(store, 2, slug="acme")
+    board = Board({("greenhouse", "acme"): {"id2"}})
+    monkeypatch.setattr(service, "board_job_ids", board)
+    fake = Fake(settings)
+    rec = batch(settings, "prepare", fake, max_jobs=1)
+    assert fake.calls == [ok] and store.get_status(gone) == "skipped"
+    note = json.loads((store.job_dir(gone) / "status.json").read_text())["history"][-1]["note"]
+    assert note.startswith("closed:")
+    assert rec["board_check"] == {"checked": 2, "gone": 1, "unknown": 0, "gone_pct": 50.0}
+
+
+def test_an_unreachable_board_never_blocks_preparing(settings, store, monkeypatch):
+    from careeros.runs import service
+    from careeros.scout.base import FetchError
+    jid = add_job(store, 1, slug="acme")
+    monkeypatch.setattr(service, "board_job_ids", Board({("greenhouse", "acme"): FetchError("timeout")}))
+    fake = Fake(settings)
+    rec = batch(settings, "prepare", fake)
+    assert fake.calls == [jid]
+    assert rec["board_check"]["unknown"] == 1 and rec["board_check"]["gone"] == 0
+    assert any("board check" in w for w in rec["warnings"])
+
+
+def test_one_board_call_serves_every_job_on_that_board(settings, store, monkeypatch):
+    from careeros.runs import service
+    ids = [add_job(store, n, slug="acme") for n in (1, 2)]
+    board = Board({("greenhouse", "acme"): {"id1", "id2"}})
+    monkeypatch.setattr(service, "board_job_ids", board)
+    fake = Fake(settings)
+    batch(settings, "prepare", fake)
+    assert sorted(fake.calls) == sorted(ids) and board.calls == [("greenhouse", "acme")]
+
+
+def test_an_empty_board_or_unknown_source_is_not_proof_of_closing(settings, store, monkeypatch):
+    """Skip only when certain: an empty listing (API glitch) or a posting without a board slug carries on."""
+    from careeros.runs import service
+    a, b = add_job(store, 1, slug="acme"), add_job(store, 2)
+    monkeypatch.setattr(service, "board_job_ids", Board({("greenhouse", "acme"): set()}))
+    fake = Fake(settings)
+    batch(settings, "prepare", fake)
+    assert sorted(fake.calls) == sorted([a, b])
+
+
+def test_a_closed_skip_the_user_undid_stays_undone(settings, store, monkeypatch):
+    from careeros.runs import service
+    jid = add_job(store, 1, slug="acme")
+    monkeypatch.setattr(service, "board_job_ids", Board({("greenhouse", "acme"): {"other"}}))
+    batch(settings, "prepare", Fake(settings))
+    assert store.get_status(jid) == "skipped"
+    store.set_status(jid, "scored", "user: still open, I checked")
+    fake = Fake(settings)
+    batch(settings, "prepare", fake)
+    assert fake.calls == [jid]
+
+
+def test_board_job_ids_reads_the_adapter(monkeypatch):
+    from careeros.runs import service
+    from careeros.scout.greenhouse import GreenhouseAdapter
+    monkeypatch.setattr(GreenhouseAdapter, "fetch", lambda self, board: [
+        Posting(company="", title="t", ats="greenhouse", ats_job_id="7", url="u")])
+    assert service.board_job_ids("greenhouse", "acme") == {"7"}
+    assert service.board_job_ids("workday", "acme") is None
+
+
+def test_board_telemetry_survives_a_run_that_raises(settings, store, monkeypatch):
+    from careeros.runs import service
+    gone, nxt = add_job(store, 1, fit=95, slug="acme"), add_job(store, 2, slug="acme")
+    monkeypatch.setattr(service, "board_job_ids", Board({("greenhouse", "acme"): {"id2"}}))
+
+    def boom(*a, **k):
+        raise RuntimeError("invoke crashed")
+    with pytest.raises(RuntimeError):
+        batch(settings, "prepare", boom)
+    run = RunStore(settings).list_runs("prepare")[0]
+    assert run["board_check"] == {"checked": 2, "gone": 1, "unknown": 0, "gone_pct": 50.0}
+
+
+def test_an_eu_board_is_never_judged_from_the_us_api(settings, store, monkeypatch):
+    from careeros.runs import service
+    jid = add_job(store, 1, slug="acme")
+    f = store.job_dir(jid) / "posting.json"
+    f.write_text(json.dumps({**json.loads(f.read_text()), "url": "https://job-boards.eu.greenhouse.io/acme/jobs/1"}))
+    board = Board({("greenhouse", "acme"): {"other"}})
+    monkeypatch.setattr(service, "board_job_ids", board)
+    fake = Fake(settings)
+    batch(settings, "prepare", fake)
+    assert fake.calls == [jid] and board.calls == []

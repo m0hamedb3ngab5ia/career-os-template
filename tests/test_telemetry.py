@@ -145,7 +145,7 @@ def test_digest_text_names_bottleneck_count_trend_and_fix(settings):
         telemetry.append(settings, {**_fill(j, "2026-11-27"), "empty_required": ["Veteran Status"]})
     _job(settings, 9, "skipped", "company_cap: score-job (run 1)")
     subject, body = telemetry.digest(settings, TODAY)
-    assert subject.startswith("career-os dev:")
+    assert subject.startswith("career-os · Telemetry:")
     assert "veteran status" in body and "2 jobs" in body and "Fix:" in body
     assert "Fill health" in body and "fills: 2" in body and "company_cap" in body
 
@@ -162,7 +162,7 @@ def test_dev_digest_sends_on_its_own_cadence(settings):
     assert telemetry.maybe_send_dev_digest(settings, now, sender=send, keychain=lambda e: "pw") == "already_sent"
     assert telemetry.maybe_send_dev_digest(settings, datetime(2026, 11, 30, 9), sender=send,
                                            keychain=lambda e: "pw") == "not_today"
-    assert len(sent) == 1 and sent[0].startswith("career-os dev:")
+    assert len(sent) == 1 and sent[0].startswith("career-os · Telemetry:")
 
 
 def test_dev_digest_off_by_default(settings):
@@ -266,3 +266,48 @@ def test_trend_windows_are_seven_days_each():
     fills = [_fill("a", "2026-11-21", empty_required=["X"]), _fill("b", "2026-11-22", empty_required=["X"])]
     (b,) = telemetry.bottlenecks(fills, [], [], TODAY)
     assert (b["recent"], b["prior"]) == (1, 1)                            # 11-22..11-28 vs 11-15..11-21
+
+
+def test_dev_digest_leads_with_a_verdict_groups_same_fix_and_sends_html(settings):
+    Tracker(settings=settings).init()
+    settings.pipeline["notify"] = {"enabled": True, "email": "me@example.com", "send_at": "08:00"}
+    settings.pipeline["telemetry"] = {"digest": "daily"}
+    for j in ("a", "b"):
+        telemetry.append(settings, {**_fill(j, "2026-11-27"), "empty_required": ["Veteran Status", "Disability"]})
+    subject, body = telemetry.digest(settings, TODAY)
+    first = next(x for x in body.splitlines() if "problem" in x.lower())   # the funnel block comes first (gap 5)
+    assert "career-os developer digest" not in first   # a verdict, not a title
+    assert "2 required questions left empty" in body and "disability" in body and "veteran status" in body
+    assert body.count("Fix:") == 1                                                       # one row per shared fix
+    got = {}
+    send = lambda c, subj, b, pw, html=None: got.update(subj=subj, html=html)  # noqa: E731
+    assert telemetry.maybe_send_dev_digest(settings, datetime(2026, 11, 28, 9), sender=send, keychain=lambda e: "pw") == "sent"
+    assert got["html"] and "Fix first" in got["html"] and "form fills" in got["html"]
+    assert "Fill health" not in got["html"] and "careeros telemetry digest" in got["html"]   # short: details stay in the CLI
+    subj, text, _html = telemetry.digest_email(settings, TODAY)
+    assert len(text.splitlines()) <= 15 and "Fix first" in text and "Fill health" not in text and len(subj) <= 58   # 23-char filter prefix + 35-char head
+
+
+def test_email_names_stuck_jobs_and_keeps_ids_in_one_list_at_the_bottom(settings, monkeypatch):
+    """User 2026-12-14: no raw id walls. Problems name the job (company, title); ids only in a list at the end."""
+    from careeros import retro
+    Tracker(settings=settings).init()
+    jid = _job(settings, 7, "applied", "submitted")
+    real = retro.compute
+    monkeypatch.setattr(retro, "compute", lambda s, t: (lambda m: {**m, "submit_problems": {
+        **m["submit_problems"], "clicked_not_submitted": [jid]}})(real(s, t)))
+    subject, text, html = telemetry.digest_email(settings, TODAY)
+    assert subject.startswith("career-os · Telemetry: ")
+    assert "Nimbus" in text and "Engineer 7" in text
+    head, _, tail = text.partition("Job ids")
+    assert jid not in head and jid in tail
+    assert html.rindex(jid) > html.index("Job ids")
+
+
+def test_freelance_feed_stats_go_to_telemetry(settings, tmp_path):
+    from careeros import freelance as fl
+    settings.root = tmp_path   # the shared fixture's root is examples/: never write there
+    Tracker(settings=settings).init()
+    fl.save_stats(settings, TODAY, {"low fit": 4}, ["feed remoteok failed: timeout"])
+    _s, text, html = telemetry.digest_email(settings, TODAY)
+    assert "low fit: 4" in text and "feed remoteok failed" in text and "low fit: 4" in html

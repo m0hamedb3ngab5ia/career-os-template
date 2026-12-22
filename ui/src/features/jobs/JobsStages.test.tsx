@@ -59,16 +59,16 @@ describe("Applied stage sub-tabs", () => {
     });
   });
 
-  it("is not shown on Saved", async () => {
-    setup("/jobs?tab=saved");
-    await screen.findByRole("tab", { name: /^Saved/ });
+  it("is not shown on In progress", async () => {
+    setup("/jobs?tab=inprogress");
+    await screen.findByRole("tab", { name: /^In progress/ });
     expect(screen.queryByRole("tablist", { name: "Stage" })).not.toBeInTheDocument();
   });
 });
 
 describe("Needs you", () => {
-  it("flags prepared jobs and jobs with an open Action Item, not plain saved ones", async () => {
-    setup("/jobs?tab=saved", [
+  it("flags prepared jobs and jobs with an open Action Item, not plain ones", async () => {
+    setup("/jobs?tab=inprogress", [
       job({ job_id: "p1", company: "Prep", status: "prepared" }),
       job({ job_id: "n1", company: "Action", status: "queued", next_action: "Confirm salary" }),
       job({ job_id: "q1", company: "Plain", status: "queued" }),
@@ -93,7 +93,7 @@ describe("review fixes", () => {
 
   it("drops the selection when the tab changes", async () => {
     const user = userEvent.setup();
-    const { router } = setup("/jobs?tab=saved&sel=a1");
+    const { router } = setup("/jobs?tab=inprogress&sel=a1");
     await screen.findByText("1 selected");
     await user.click(screen.getByRole("tab", { name: /^Applied/ }));
     await waitFor(() => expect(router.state.location.search).toContain("tab=applied"));

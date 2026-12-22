@@ -30,7 +30,6 @@ export const META: Meta = {
 export function job(over: Partial<JobListItem> & { job_id: string }): JobListItem {
   return {
     company: "Northwind Labs",
-    selected: 1,
     injection: null,
     prescore: null,
     posted_at: null,
@@ -67,7 +66,6 @@ export const TABS_REPLY = {
     { key: "recommended", label: "Recommended", count: 59 },
     { key: "inprogress", label: "In progress", count: 2 },
     { key: "applied", label: "Applied", count: 41 },
-    { key: "saved", label: "Saved", count: 3 },
     { key: "notscored", label: "Not scored", count: 12 },
   ],
 };

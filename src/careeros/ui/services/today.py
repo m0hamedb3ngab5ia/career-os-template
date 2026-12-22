@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import date, datetime, time, timezone, tzinfo
-from typing import Any, Collection
+from typing import Any, Callable, Collection
 
 from typing_extensions import TypedDict
 
+from careeros import pay
 from careeros.config import ConfigError
+from careeros.store import Store
 from careeros.runs.config import ranking_or_default
 from careeros.runs.ranking import age_bucket, is_urgent
 from careeros.ui.services.actions import ActionItem
@@ -110,11 +112,12 @@ PICK_POOL = 1000  # = jobs.MAX_LIMIT: every recent tier A/B job, re-sorted newes
 
 
 def top_picks(ix: Any, now: datetime, *, closed: list[str], n: int = TOP_PICKS, keep: Collection[str] = (),
-              bucket_days: float = 1, urgent_days: float = 3) -> list[JobListItem]:
+              bucket_days: float = 1, urgent_days: float = 3,
+              priority: Callable[[JobListItem], float] | None = None) -> list[JobListItem]:
     """REQ-127: the first `n` of the Jobs Recommended tab (same clause, fit first), new (found in the last
-    TOP_PICK_DAYS days) and tier A/B. Fewer qualify → fewer cards (Q-025). Prepare ticks a job (selected=1), which
-    takes it off Recommended: jobs in `keep` (started_ids) stay while not yet prepared (status found/scored), so
-    their card can show progress, the failure and Retry."""
+    TOP_PICK_DAYS days) and tier A/B. Fewer qualify → fewer cards (Q-025). Jobs in
+    `keep` (started_ids) always stay while not yet prepared (status found/scored), so their card can show progress,
+    the failure and Retry."""
     from datetime import timedelta
 
     from careeros.ui.services import jobs
@@ -122,9 +125,10 @@ def top_picks(ix: Any, now: datetime, *, closed: list[str], n: int = TOP_PICKS, 
     since = (now - timedelta(days=TOP_PICK_DAYS)).date().isoformat()
     kw: dict[str, Any] = dict(closed=closed, sort="-fit", limit=PICK_POOL, tier=["A", "B"],
                               ranges={"found_at": (since, None)})
-    kept = jobs.list_jobs(ix, tab="saved", status=["found", "scored"], job_ids=list(keep), **kw)["items"] \
+    kept = jobs.list_jobs(ix, tab="recommended", status=["found", "scored"], job_ids=list(keep), **kw)["items"] \
         if keep else []
-    rec = jobs.list_jobs(ix, tab="recommended", **kw)["items"]
+    started = {r["job_id"] for r in kept}
+    rec = [r for r in jobs.list_jobs(ix, tab="recommended", **kw)["items"] if r["job_id"] not in started]
     today = now.date()
 
     def posted(r: JobListItem) -> date | None:
@@ -138,7 +142,7 @@ def top_picks(ix: Any, now: datetime, *, closed: list[str], n: int = TOP_PICKS, 
         return age_bucket(datetime.combine(d, time()) if d else None, datetime.combine(today, time()), bucket_days)
 
     def key(r: JobListItem) -> tuple[float, int]:
-        return bucket(r), -(r["fit"] or 0)   # newest post day, then fit
+        return bucket(r), -(priority(r) if priority else r["fit"] or 0)   # newest post day, then fit (x pay)
 
     # Started picks always stay (their card shows progress / Retry); the rest fill up newest first.
     out = sorted([*kept, *sorted(rec, key=key)][:n], key=key)
@@ -211,8 +215,12 @@ def today(settings: Any, ix: Any, now: datetime, *, tz: tzinfo = timezone.utc,
     from careeros.ui.services.jobs import with_reasons
 
     rk = ranking_or_default(settings)
-    picks = with_reasons(settings, top_picks(ix, now, closed=closed or [], keep=keep,
-                                             bucket_days=rk["age_bucket_days"], urgent_days=rk["urgent_post_days"]))
+    bucket_days, prio = rk["age_bucket_days"], None
+    if pay.enabled(settings):
+        store, bucket_days = Store(settings), pay.config(settings)["bucket_days"]
+        prio = lambda r: pay.priority(settings, store._read(r["job_id"], "posting.json") or {}, r["fit"])  # noqa: E731
+    picks = with_reasons(settings, top_picks(ix, now, closed=closed or [], keep=keep, bucket_days=bucket_days,
+                                             urgent_days=rk["urgent_post_days"], priority=prio))
     return {"actions": open_actions(ix, now, tz, soon_hours), "prepare_queue": prepare_queue(settings, ix, now),
             "top_picks": picks, "outreach": outreach(settings, ix, closed=closed or []), "season": _season(settings, now)}
 

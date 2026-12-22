@@ -35,16 +35,16 @@ def _write(tmp_path: Path, text: str = CSV) -> Path:
     return f
 
 
-def test_parse_skips_notes_header_and_blank_companies(tmp_path):
+def test_parse_skips_notes_header_and_keeps_blank_companies(tmp_path):
     rows = parse_connections_csv(_write(tmp_path))
-    assert [r["name"] for r in rows] == ["Ada Lovelace", "Alan Turing"]
+    assert [r["name"] for r in rows] == ["Ada Lovelace", "Alan Turing", "Grace Hopper"]
     assert rows[0] == {"name": "Ada Lovelace", "url": "https://www.linkedin.com/in/ada", "email": "",
                        "company": "Quillstone Inc.", "position": "Staff Engineer", "connected_on": "01 Mar 2024"}
 
 
 def test_parse_without_notes_header(tmp_path):
     rows = parse_connections_csv(_write(tmp_path, CSV.split("\n", 3)[3]))
-    assert len(rows) == 2
+    assert len(rows) == 3
 
 
 def test_parse_rejects_non_linkedin_csv(tmp_path):
@@ -54,11 +54,11 @@ def test_parse_rejects_non_linkedin_csv(tmp_path):
 
 def test_import_writes_data_network_json(settings, tmp_path):
     n = import_csv(settings, _write(tmp_path))
-    assert n == 2
+    assert n == 3
     p = network_path(settings)
     assert p == settings.paths["jobs_dir"].parent / "network.json"
     data = json.loads(p.read_text())
-    assert data["source"] == "Connections.csv" and len(data["connections"]) == 2
+    assert data["source"] == "Connections.csv" and len(data["connections"]) == 3
     assert load_network(settings) == data["connections"]
 
 
@@ -105,7 +105,7 @@ def test_cli_import_then_match_json(tmp_path, capsys):
     from careeros.cli import main
     root = _root_with_job(tmp_path)
     assert main(["--root", str(root), "network", "import", str(_write(tmp_path))]) == 0
-    assert "2 connections" in capsys.readouterr().out
+    assert "3 connections (2 with a company)" in capsys.readouterr().out
     assert main(["--root", str(root), "network", "match", "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert [(m["job_id"], m["connections"][0]["name"]) for m in out] == [("job000000001", "Ada Lovelace")]
@@ -178,3 +178,16 @@ def test_bad_zip_is_a_clean_error(tmp_path):
     z.write_text("not a zip")
     with pytest.raises(ValueError, match="not a readable zip"):
         parse_connections_csv(z)
+
+
+def test_cli_import_without_any_company_keeps_rows_and_warns(tmp_path, capsys):
+    """LinkedIn's export since December 2026: name + URL only."""
+    from careeros.cli import main
+    root = _root_with_job(tmp_path)
+    f = _write(tmp_path, "First Name,Last Name,URL,Connected On\nAda,Lovelace,https://www.linkedin.com/in/ada,1\n")
+    assert main(["--root", str(root), "network", "import", str(f)]) == 0
+    out = capsys.readouterr()
+    assert "1 connections (0 with a company)" in out.out
+    assert "LinkedIn export has no companies; matching uses search links" in out.err
+    assert main(["--root", str(root), "network", "match", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []

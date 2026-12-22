@@ -13,7 +13,7 @@ import { formatWhen } from "../../lib/dates";
 import styles from "./Today.module.css";
 import type { PipelineColumn, RunRow } from "./types";
 
-/** Route `/` (docs/UI.md "Today"; mockup Main / TodayDark). */
+/** Route `/` (docs/_archive/UI.md "Today"; mockup Main / TodayDark). */
 export function TodayPage() {
   const now = useNow(60_000);
   const status = useTodayStatus();

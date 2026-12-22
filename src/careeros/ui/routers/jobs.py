@@ -222,25 +222,6 @@ class ClearBody(BaseModel):
     note: str = ""
 
 
-class SelectBody(BaseModel):
-    ids: list[str] = Field(min_length=1, max_length=svc.MAX_EXPORT)
-    selected: bool
-
-
-@router.post("/jobs/select")
-def select_jobs(body: SelectBody, c=Depends(ctx)) -> dict[str, Any]:
-    """REQ-104: tick/untick jobs for prepare/apply runs (flags.json `selected`). Any unknown id -> 404, none set."""
-    from careeros.store import Store
-
-    store = Store(c.settings)
-    missing = [j for j in body.ids if not store.exists(j)]
-    if missing:
-        raise HTTPException(404, f"job(s) not found: {', '.join(missing[:20])}")
-    store.set_selected(body.ids, body.selected)
-    after_write(c, jobs=body.ids)
-    return {"ids": body.ids, "selected": body.selected}
-
-
 class PipelineStarted(BaseModel):
     run_id: str
     kind: str
@@ -330,8 +311,8 @@ def check_state(job_id: str, c=Depends(ctx)) -> CheckState:
 
 @router.post("/jobs/{job_id}/check/tailor")
 def check_tailor(job_id: str, request: Request, c=Depends(ctx)) -> PipelineStarted:
-    """"Prepare application" (REQ-114): the one `run prepare --job` per check (ticks the job, REQ-104); below
-    threshold it tailors from master (REQ-116). 409 otherwise. "Cancel" needs no call: the job stays unticked."""
+    """"Prepare application" (REQ-114): the one `run prepare --job` per check; below threshold it
+    tailors from master (REQ-116). 409 otherwise."""
     from careeros import check
 
     with _check_refusals():
@@ -415,7 +396,7 @@ class ScoreBody(BaseModel):
 
 @router.post("/jobs/score")
 def score_jobs(body: ScoreBody, request: Request, c=Depends(ctx)) -> PipelineStarted:
-    """REQ-137 Score now: one score run over exactly these jobs; never ticks them. Unknown id -> 404, nothing started."""
+    """REQ-137 Score now: one score run over exactly these jobs. Unknown id -> 404, nothing started."""
     from careeros.store import Store
 
     store = Store(c.settings)
@@ -438,7 +419,7 @@ def job_pipeline(job_id: str, request: Request, c=Depends(ctx)) -> pipe.Pipeline
 @router.post("/jobs/{job_id}/pipeline")
 def start_job_pipeline(job_id: str, body: PipelineBody, request: Request, c=Depends(ctx)) -> PipelineStarted:
     """Run the job's next stage as a detached `careeros run <kind> --job <id>`; approve_continue first moves
-    needs_review -> queued. 409 when a run is active or paused, or the job is not runnable (Tier A never applies)."""
+    needs_review -> queued. 409 when a run is active or paused, or the job is not runnable."""
     with refusals():
         out = pipe.start_pipeline(c.settings, job_id, body.action, _rc(request, c), force=body.force)
     if body.action == "approve_continue":

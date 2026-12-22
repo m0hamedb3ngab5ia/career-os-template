@@ -26,7 +26,6 @@ const JOB_TABS = [
   { tab: "recommended", label: "Recommended" },
   { tab: "inprogress", label: "In progress" },
   { tab: "applied", label: "Applied" },
-  { tab: "saved", label: "Saved" },
   { tab: "notscored", label: "Not scored" },
 ];
 const JOBS_OPEN_KEY = "careeros.sidebar.jobs";

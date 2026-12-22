@@ -267,3 +267,19 @@ def test_an_unknown_user_tilde_path_is_a_config_error_naming_the_key(tmp_path, k
 def test_a_null_tracker_path_uses_the_default(tmp_path):
     root = _root(tmp_path, {"paths": {"tracker_xlsx": None}})
     assert Settings.load(root).paths["tracker_xlsx"] == root / "data" / "JobTracker.xlsx"
+
+
+def test_url_valued_path_stays_a_string(tmp_path):
+    """paths.apply_cdp is a CDP address, not a file: it must not get root-joined into <root>/http:/..."""
+    from careeros.apply import browser
+
+    root = _root(tmp_path, {"paths": {"apply_cdp": "http://127.0.0.1:9333", "seen_file": "data/seen.json"}})
+    s = Settings.load(root)
+    assert s.paths["apply_cdp"] == "http://127.0.0.1:9333"
+    assert browser.cdp_url(s) == "http://127.0.0.1:9333"
+    assert s.paths["seen_file"] == root.resolve() / "data" / "seen.json"  # file paths still resolve
+
+
+def test_non_url_key_with_scheme_is_still_a_path(tmp_path):
+    root = _root(tmp_path, {"paths": {"jobs_dir": "file:///x/jobs"}})
+    assert isinstance(Settings.load(root).paths["jobs_dir"], Path)

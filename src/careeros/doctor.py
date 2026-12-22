@@ -19,6 +19,8 @@ What it checks:
 - `**bold**` markup (careeros.markup) in bullet text, variants and summary_variants: unbalanced, empty or nested
   markers FAIL (the résumé render would fail); `**` in narratives WARNs (narratives feed prose, which stays plain).
 - Login store (`paths.credentials`): WARN if inside a git repo (and louder if not gitignored) or mode is not 0600.
+- Stuck jobs (data/jobs present): WARN with the percent of prepared jobs stuck past `runs.stuck.alert_days` with no
+  retry and no Action Item (`runs/stuck.py`, gap 6).
 
 The prepare-job and apply-job skills run `careeros doctor --quiet` first and stop on a nonzero exit,
 so the fictional example candidate never reaches a real application.
@@ -489,6 +491,19 @@ def check_tools(which: Callable[[str], str | None], env: dict[str, str] | None =
     return out
 
 
+def check_stuck(settings: Any) -> Check:
+    """Gap 6 alarm: prepared jobs unchanged for `runs.stuck.alert_days` with no retry left to run and no open
+    decision Action Item (runs/stuck.py). WARN, never FAIL: it is the pipeline's health, not setup."""
+    from careeros.runs import stuck
+
+    r = stuck.report(settings)
+    if not r["stuck"]:
+        return Check(PASS, "stuck_jobs", f"0% of {r['prepared']} prepared job(s) stuck > {r['days']} days")
+    return Check(WARN, "stuck_jobs", f"{r['pct']}% of prepared jobs ({len(r['stuck'])}/{r['prepared']}) stuck > "
+                                     f"{r['days']} days with no retry and no Action Item: "
+                                     f"{', '.join(r['stuck'][:10])}; the scheduled apply's sweep should cover them")
+
+
 def check_runs(pipeline: dict[str, Any]) -> list[Check]:
     """`pipeline.yaml: runs`, `llm`, `schedule`, `storage` / `advisor`, `ui` parse; the headless command streams. Every
     block is checked on its own, so one warning never hides another block's FAIL."""
@@ -688,6 +703,12 @@ def run_doctor(root: Path, which: Callable[[str], str | None] = shutil.which,
         checks += check_bold(master)
     checks += check_tools(which, env, *configured_binary(cfg["pipeline"]))
     checks.append(check_voice(root))
+    if (root / "data" / "jobs").is_dir():
+        try:
+            from careeros.config import Settings
+            checks.append(check_stuck(Settings.load(root)))
+        except Exception as e:  # noqa: BLE001 - a locked tracker or a broken job must not fail setup checks
+            checks.append(Check(WARN, "stuck_jobs", f"stuck-job check failed: {type(e).__name__}: {e}"[:200]))
     return checks
 
 

@@ -82,8 +82,8 @@ def test_get_pipeline_per_job_state(client, data):
     review = prepared(data, "review", tier="A")
     got = client.get(f"/api/jobs/{review}/pipeline").json()
     assert got["stage"] == "review" and got["next_action"] == "approve_continue" and got["next_kind"] == "apply"
-    assert got["blocked_reason"] is None and got["next_label"] == "Prepare & stage for review"
-    assert got["note"] == "Tier A: the run fills and stages the form; you review and submit."
+    assert got["blocked_reason"] is None and got["next_label"] == "Approve & continue"
+    assert got["note"] == "Auto-submit does not cover this job: the run fills and stages the form; you review and submit."
     assert got["auto_submit"] is False  # examples/config: runs.auto_submit off -> the UI may chain prepare into apply
     assert [(r["code"], r["detail"]) for r in got["review_reasons"]] == [
         ("prepare_action", "cover_letter_facts: add 2 facts"),
@@ -142,8 +142,7 @@ def test_start_and_continue_run_the_next_stage(client, data, fakes):
 
 
 def test_tier_a_apply_is_started_assisted_and_other_misfits_are_409(client, data, fakes):
-    """Tier A is no longer refused: continue starts `run apply --job` (the runner passes CAREEROS_AUTO_SUBMIT=0
-    and the skill stages the form); a status that does not fit the action is still 409."""
+    """Tier A is not refused: continue starts `run apply --job` (the runner decides submit vs stage from runs.auto_submit); a status that does not fit the action is still 409."""
     jid = prepared(data, "queued", tier="A")
     got = client.get(f"/api/jobs/{jid}/pipeline").json()
     assert got["next_action"] == "continue" and got["next_label"] == "Prepare & stage for review"

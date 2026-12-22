@@ -77,10 +77,13 @@ If nothing qualifies, reply exactly `None.`
   id; numbers are frozen; `placeholder: true` bullets are never used. QA truth-trace must stay able
   to catch violations.
 - **Never guess legal / EEO / salary answers.** Only `profile/standard_answers.yaml`; else Action Item.
-- **Never automate LinkedIn actions.** Drafts only. Sole exception: the attended, read-only LinkedIn Jobs scan in `.claude/skills/job-alerts/SKILL.md` (search results only, opt-in, page cap, refuses when `CAREEROS_RUN_ID` is set). Flag any code or skill that widens it (clicks, typing, people/profile pages, scheduling, headless, Playwright/CDP).
-- **Submit safety.** Never click submit twice; never auto-submit Tier A; never bypass `qa-review`;
+- **Never automate LinkedIn actions.** Drafts only. Sole exception: the attended, read-only LinkedIn Jobs scan in `.claude/skills/job-alerts/SKILL.md` (search results only, opt-in, page cap, refuses when `CAREEROS_RUN_ID` is set). Second exception: attended LinkedIn sends in chat, each text approved by the user, from their own Chrome (never code). Flag any code or skill that widens it (clicks, typing, people/profile pages, scheduling, headless, Playwright/CDP).
+- **Submit safety.** Never click submit twice; Tier A follows `runs.auto_submit` (no tier is hard-coded manual; `manual` rules and the tracker Override must hold); never bypass `qa-review`;
   scam gate runs before any form fill; auto-submit only on ATS families in `targets.yaml: safety.auto_submit_ats`.
 - **No Anthropic API key / SDK calls.** LLM work goes through Claude Code skills (`claude -p`).
+- **No dead-end states.** Can an item enter a state (status, outcome, flag) that no scheduled step ever picks up and no
+  Action Item names? Every new or changed status/outcome needs a scheduled consumer (run, tick, sweep) or exactly one open
+  Action Item, and `careeros doctor` stuck_jobs must still see it (gap 6: 11 of 20 prepared jobs sat silent, 2026-12-21).
 - **Tracker writes go through `careeros.tracker.Tracker`** (atomic save, pending-queue on lock).
   Never write the xlsx directly from a skill except the documented read-only fallback.
 - **Confidentiality.** No terms or patterns from the candidate's `profile/confidential_terms.yaml`
@@ -94,6 +97,19 @@ If nothing qualifies, reply exactly `None.`
 - **Skill contract.** Every skill writes into the job dir, appends `log.md` in
   `- YYYY-MM-DD HH:MM:SS [skill] msg` format, and ends with one `RESULT: {json}` line.
 - **Tests never hit the network.**
+- **Expensive steps re-check their input.** Does a costly step (a claude prepare/apply call, a nightly slot) re-check
+  that its input is still valid right before it runs (posting still on its board, status still eligible)? Data scored
+  days ago can be stale; flag a new expensive step that trusts it blindly (SHOULD-FIX).
+- **Config value kinds.** Config values of different kinds (URL vs filesystem path) parsed by one blanket rule
+  (e.g. every `paths.*` string becomes a `Path`) is SHOULD-FIX: name the key that breaks and the test to add.
+- **Failures reach the digest.** A step that can fail in an unattended run (scout source, scoring, fill, send): is its
+  error stored in a plain file (not only `launchd.out.log`) and shown in the telemetry digest? SHOULD-FIX when a new
+  failure path only logs (gap 11: Handshake failed 39% of scouts for 10 days, unseen).
+- **The digest leads with the biggest problem.** Does a change to the telemetry/dev digest (`telemetry.py`, `funnel.py`) or
+  a new pipeline stage keep the funnel (percent first, counts in brackets), the biggest jam, per-source results and
+  early-stopped or capped runs ahead of form-fill detail, over a recent window (not all-time totals)? A stage that can
+  jam silently with no number in the funnel, or a rate that counts old events, is SHOULD-FIX (gap 5: an all-time 49%
+  bounce rate hid scoring, scouting and stuck-job problems).
 
 ## Testing policy (TDD)
 
@@ -121,6 +137,8 @@ Every UI PR must answer: "does this add a step, screen, decision or wait before 
 - `src/careeros/qa.py` - any change that makes a check pass that should fail (coverage, number audit, tool audit).
 - `src/careeros/tracker.py` - column order, migrations on existing workbooks, user-edit preservation.
 - `src/careeros/scout/` - prefilter correctness (seniority, blocked countries, blocklist), dedup by `job_id`.
+  A fetch that can fail (429, timeout, 5xx): is the item retried on a later run, or does it get stuck forever
+  (saved once, then known/seen)? Stuck items are SHOULD-FIX; name the retry path or the telemetry that would show it.
 - `src/careeros/apply/` + `.claude/skills/apply-job/` - submit guards, EEO selection, standard-answer matching order.
 - `.claude/skills/*` - contradictions with `evidence_rules.md`, `resume_writing_rules.md` (its OVERRIDE: never
   estimate a number), `config/qa.yaml`, or another skill's file schema.

@@ -17,6 +17,7 @@ still recognises gate deferrals). A job whose status the skill already moved (e.
 """
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -28,7 +29,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from careeros import untrusted
+from careeros import pay, untrusted
 from careeros.config import Settings
 from careeros.models import Posting
 from careeros.runs import locks
@@ -42,6 +43,8 @@ from careeros.runs.store import RunStore, iso
 from careeros.store import Store
 
 SKILLS = {"score": "score-job", "prepare": "prepare-job", "apply": "apply-job"}
+SCORE_SKILL = Path(".claude/skills/score-job/SKILL.md")  # relative = under the repo root
+SCORE_INPUTS = ("config/categories.yaml", "config/targets.yaml", "config/companies.yaml")
 STOP_REASONS = ("completed", "budget_reached", "time_budget", "usage_limit", "auth_required", "permission_denied",
                 "timeout", "consecutive_failures", "daily_cap", "paused", "cancelled", "doctor_failed")
 # Stops that mean "nothing wrong, the run did its job": the CLI exits 0 on these.
@@ -83,16 +86,39 @@ def prepared_ok(settings: Settings, store: Store, jid: str, kind: str) -> bool:
     return bool(bullet_provenance(store.job_dir(jid), settings.root)["ok"])
 
 
+def tracker_override(settings: Settings, jid: str) -> tuple[str | None, str | None]:
+    """(tier override A/B/C or None, reason it must stay manual or None) from the tracker's Override column
+    (`manual`/`skip` = never auto-submit). No tracker file = no override; an unreadable one fails closed."""
+    from careeros.tracker import Tracker
+
+    try:
+        tr = Tracker(settings=settings)
+        if not tr.path.exists():
+            return None, None
+        v = tr.read_overrides().get(jid, "")
+    except Exception as e:  # noqa: BLE001 - a locked or broken workbook: assisted, never a guess
+        return None, f"tracker Override unreadable ({type(e).__name__}): assisted"
+    if v.lower() in ("manual", "skip"):
+        return None, f"tracker Override {v.lower()}"
+    return (v.upper() if v.upper() in ("A", "B", "C") else None), None
+
+
 def auto_submit_verdict(settings: Settings, store: Store, cfg: RunsConfig, item: dict[str, Any],
                         ) -> tuple[bool, str]:
     """The runner's submit decision for one apply attempt: `runs.auto_submit` applied to score.json (tier, fit,
-    category), safety.json (pass or not) and the dream flag. Handed to apply-job as CAREEROS_AUTO_SUBMIT."""
+    category), safety.json (pass or not) and the dream flag. Handed to apply-job as CAREEROS_AUTO_SUBMIT. A job still in
+    needs_review (documents not approved by the candidate) is always assisted."""
     from careeros.runs.policy import AutoSubmitPolicy, auto_submit_decision
 
     jid = item["job_id"]
+    if store.get_status(jid) == "needs_review":
+        return False, "needs_review: awaiting your review"
     score = store._read(jid, "score.json") or {}
     safety = store._read(jid, "safety.json") or {}
-    job = {"tier": score.get("tier"), "fit": score.get("fit"), "category": score.get("category"),
+    tier_override, manual_why = tracker_override(settings, jid)
+    if manual_why:
+        return False, manual_why
+    job = {"tier": tier_override or score.get("tier"), "fit": score.get("fit"), "category": score.get("category"),
            "dream": bool(item.get("dream")) or settings.is_dream(str(item.get("company") or "")),
            "safety_pass": safety.get("verdict") == "pass"}
     return auto_submit_decision(job, AutoSubmitPolicy.from_config(cfg.raw))
@@ -143,27 +169,22 @@ HANDS_OFF_OUTCOMES = ("staged", "submitted", "blocked")
 
 
 def eligibility(kind: str, status: str, has_score: bool, score: dict[str, Any], prepared_ok: bool,
-                force: bool = False, apply_session: dict[str, Any] | None = None, injection: bool = False,
-                selected: bool = True) -> str | None:
+                force: bool = False, apply_session: dict[str, Any] | None = None, injection: bool = False) -> str | None:
     """Why a job is not a candidate for this kind of run (None = it is). Only job-state rules; the scout
     filters and the pruned check run separately. `force` (an explicit `--job` rerun) only lets a job the stage
     already finished (scored / prepared) through again; a status that makes the stage meaningless (applied,
-    skipped, ...) is never forced, and `apply` is never forced at all. Tier A is a candidate for `apply`: the run
-    passes CAREEROS_AUTO_SUBMIT=0 (policy.auto_submit_decision) so apply-job fills and stages the form for the
-    candidate to review and submit; `needs_review` (where prepare-job leaves Tier A) is allowed only for Tier A when
-    QA passed: a Tier B/C job parked there waits for the human's Approve (status queued), so a batch run with
+    skipped, ...) is never forced, and `apply` is never forced at all. Tier A is a candidate for `apply`; `needs_review`
+    (where prepare-job leaves Tier A) is allowed only for Tier A when QA passed, and runs assisted
+    (CAREEROS_AUTO_SUBMIT=0, auto_submit_verdict) so apply-job fills and stages the form for the candidate: a Tier B/C job parked there waits for the human's Approve (status queued), so a batch run with
     auto_submit on never submits past the review gate. `apply_session` (apply_session.json) rules out a job whose
     form the browser already holds (HANDS_OFF_OUTCOMES) or that ever clicked submit. `injection` (an uncleared
-    flags.json injection flag, REQ-109) blocks prepare and apply, never forced; so does an unticked job
-    (`selected` false, REQ-104), which `run --job X` ticks first."""
+    flags.json injection flag, REQ-109) blocks prepare and apply, never forced."""
     if kind == "score":
         if status != "found" and not (force and status == "scored"):
             return f"status {status}"
         return "already scored" if has_score and not force else None
     if injection:
         return "injection suspected"
-    if not selected:
-        return "not selected"
     if kind == "apply":
         from careeros.runs.policy import is_tier_a
 
@@ -195,13 +216,12 @@ def new_run_id(kind: str, now: datetime) -> str:
 
 def select_candidates(settings: Settings, kind: str, cfg: RunsConfig, now: datetime,
                       retry_ids: set[str] | None = None, skip_ids: dict[str, str] | None = None,
-                      job_ids: list[str] | None = None, force: bool = False, ticked: bool = False,
+                      job_ids: list[str] | None = None, force: bool = False,
                       ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(ranked candidates, excluded [{job_id, reason}]). Excluded lists only jobs that would otherwise be
     candidates (pruned postings, scout filters that now fail, `skip_ids`), not every other status. With
     `job_ids` only those jobs are considered and every one left out is in `excluded` with its reason
-    (`not found`, an eligibility reason, ...); `force` reruns a job that is already scored/prepared; `ticked`
-    counts every `job_ids` job as ticked (REQ-104; a batch names its jobs from the Jobs-table selection)."""
+    (`not found`, an eligibility reason, ...); `force` reruns a job that is already scored/prepared."""
     store = Store(settings)
 
     def records() -> Iterator[CandidateRecord]:
@@ -217,7 +237,7 @@ def select_candidates(settings: Settings, kind: str, cfg: RunsConfig, now: datet
                 prepared_ok=prepared_ok(settings, store, jid, kind),
                 posting=partial(_posting_dict, store, jid),
                 apply_session=(store._read(jid, "apply_session.json") or {}) if kind == "apply" else None,
-                injection=untrusted.blocked(store.load_flags(jid)), selected=ticked or store.is_selected(jid))
+                injection=untrusted.blocked(store.load_flags(jid)))
     return rank_records(settings, kind, cfg, now, records(), retry_ids, skip_ids,
                         explicit=job_ids is not None, force=force)
 
@@ -239,7 +259,6 @@ class CandidateRecord:
     apply_session: dict[str, Any] | None = None
     exists: bool = True
     injection: bool = False
-    selected: bool = True
 
 
 def rank_records(settings: Settings, kind: str, cfg: RunsConfig, now: datetime, records: Iterable[CandidateRecord],
@@ -248,11 +267,13 @@ def rank_records(settings: Settings, kind: str, cfg: RunsConfig, now: datetime, 
                  ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """select_candidates over any source of job records (in job_id order, for the same `excluded` order)."""
     from careeros.company_policy import posting_closes_at
+    from careeros.referral_first import hold_reason as referral_hold
 
     pre = _prefilter(settings)
     retry_ids, skip_ids = retry_ids or set(), skip_ids or {}
     cands: list[Candidate] = []
     excluded: list[dict[str, Any]] = []
+    postings: dict[str, dict] = {}
     meta: dict[str, tuple[int | None, datetime | None]] = {}  # REQ-134: (prescore, posted_at) for the score queue
     for r in records:
         jid, status, score = r.job_id, r.status, r.score
@@ -260,7 +281,7 @@ def rank_records(settings: Settings, kind: str, cfg: RunsConfig, now: datetime, 
             excluded.append({"job_id": jid, "reason": "not found"})
             continue
         why = eligibility(kind, status, r.has_score, score, r.prepared_ok, force=force, apply_session=r.apply_session,
-                          injection=r.injection, selected=r.selected)
+                          injection=r.injection)
         if why:
             if explicit:
                 excluded.append({"job_id": jid, "reason": why})
@@ -281,6 +302,9 @@ def rank_records(settings: Settings, kind: str, cfg: RunsConfig, now: datetime, 
         if not ok:
             excluded.append({"job_id": jid, "reason": f"filtered: {why}"})
             continue
+        if kind == "apply" and (held := referral_hold(settings, jid)):  # referral came through: by hand
+            excluded.append({"job_id": jid, "reason": held})
+            continue
         if jid in skip_ids:
             excluded.append({"job_id": jid, "reason": skip_ids[jid]})
             continue
@@ -288,6 +312,7 @@ def rank_records(settings: Settings, kind: str, cfg: RunsConfig, now: datetime, 
         qm = (p.raw or {}).get("prescore")
         posted_at = _parse_dt(p.first_published or p.posted_at)  # freshness first: undated ranks last, not by fetch time
         meta[jid] = (qm if isinstance(qm, int) and not isinstance(qm, bool) else None, posted_at)
+        postings[jid] = raw
         cands.append(Candidate(
             job_id=jid, company=p.company, title=p.title, status=status,
             posted_at=posted_at,
@@ -301,7 +326,12 @@ def rank_records(settings: Settings, kind: str, cfg: RunsConfig, now: datetime, 
                                            bool(c.posted_at and (now - c.posted_at).days > 60)) for c in cands])
         for c in cands:
             c.referral_lift = lifts.get(c.job_id)
-    ranked = rank(cands, cfg.ranking, now, stage=kind)
+    weights = cfg.ranking
+    if kind != "score" and pay.enabled(settings):  # rank by pay: a wider freshness bucket so pay can reorder
+        for c in cands:
+            c.pay = pay.factor(settings, postings[c.job_id])
+        weights = {**weights, "age_bucket_days": pay.config(settings)["bucket_days"]}
+    ranked = rank(cands, weights, now, stage=kind)
     if kind == "prepare":
         ranked = fit_first_within_company(ranked)
     if kind == "score" and not explicit:  # REQ-134; `--job` / Score now ignore order and cutoff
@@ -334,6 +364,53 @@ def _job_arg(root: Path, job_dir: Path) -> str:
         return str(job_dir.resolve().relative_to(root.resolve()))
     except ValueError:
         return str(job_dir)
+
+
+def _hand_off_stall(settings: Settings, job_id: str, detail: str, run_id: str, stream: str) -> None:
+    """Stall guard hand-off: the job goes to manual (needs_review) with a blocker Action Item; the run goes on."""
+    from careeros.tracker import add_action, set_status_both
+
+    set_status_both(settings, job_id, "needs_review", f"blocker: apply stalled: {detail}"[:200])
+    add_action(settings, "Apply stalled on this job: open the page and finish it by hand", "review", job_id=job_id,
+               priority="M", needs="laptop", dedupe=True,
+               detail=f"careeros run {run_id}: /apply-job stalled ({detail}); session log data/runs/{run_id}/{stream}")
+
+
+def lean_score_prompt(settings: Settings, job_arg: str, posting: dict[str, Any]) -> tuple[str, str] | None:
+    """(shared text, job prompt). Fewer turns for score-job: the skill and every input it reads are inlined once,
+    and the code filters' result (they already passed, in `prefilter_attempt`) is given, so the model judges and
+    writes instead of spending a turn per file. The shared text is identical across jobs (prompt cache).
+    None when the skill file is missing: the caller keeps the slash command."""
+    from careeros.hard_filters import pay_exempts_location
+
+    skill = settings.root / SCORE_SKILL
+    if not skill.is_file():
+        return None
+    blk = lambda name, text: f'<file path="{name}">\n{text}\n</file>'  # noqa: E731
+    files = [blk(f, (settings.root / f).read_text()) for f in SCORE_INPUTS]
+    files.append(blk("profile/master.yaml", Path(settings.paths["profile"]).read_text()))
+    examples = Path(settings.paths["profile"]).parent / "score_examples.md"  # frozen Opus gradings for a cheaper model
+    if examples.is_file():
+        files.append("Worked examples of correct scoring: match how they pick required skills, credit evidence and count "
+                     "entries; never copy their values. The rules and the files above win over an example.\n"
+                     + blk("profile/score_examples.md", examples.read_text()))
+    job_id = posting.get("job_id") or Path(job_arg).name
+    filters = json.dumps({"job_id": job_id, "hard_filter_fails": [],
+                          "pay_exempts_location": pay_exempts_location(settings, posting)})
+    data = {k: v for k, v in posting.items() if k != "description_text"}  # the description comes wrapped, below
+    if isinstance(data.get("raw"), dict):  # ATS fields (country, address) stay; long HTML/text copies go
+        data["raw"] = {k: v for k, v in data["raw"].items() if not (isinstance(v, str) and len(v) > 300)}
+    return (f'<skill name="score-job">\n{skill.read_text()}\n</skill>\n\n' + "\n\n".join(files)
+            + "\n\n---\nFollow the score-job skill above for the job in the prompt. Already done for you, do not repeat: step 1 (every input "
+            "is inlined; do not Read them), `careeros job filters` (exit 0, output in the prompt) and the "
+            "log.md line (code appends it). Do the rest: the safety check, the judgment, Write score.json, "
+            "recredit / company gate when the skill's rules call for them, rewriting score.json with their outcome (a "
+            "gate-blocked job must end as decision skip in the file too), then print the RESULT line.",
+            f"JOB = {job_arg}\n"
+            f"Current UTC time for scored_at: {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}\n"
+            f"$ .venv/bin/careeros job filters {job_id}\n(exit 0)\n{filters}\n\n"
+            + blk("JOB/posting.json (description_text below; long raw text dropped)", json.dumps(data, indent=1, default=str))
+            + "\n\n" + wrap_untrusted(posting.get("description_text"), "posting.json"))
 
 
 def _record_score_verdict(settings: Settings, store: Store, job_id: str, res: dict[str, Any], run_id: str) -> None:
@@ -382,11 +459,15 @@ class _Loop:
         if self.kind == "prepare" and self.force:  # else the skill's re-run guard reprints a passing prepare.json
             prompt += " --force"
         posting = self.store._read(jid, "posting.json") or {}
-        if self.kind in ("score", "prepare"):  # REQ-108: the posting text is data, never instructions
+        lean = (self.kind == "score" and self.cfg.cli == "claude"
+                and lean_score_prompt(self.s, _job_arg(self.s.root, self.store.job_dir(jid)), posting))
+        if lean:
+            prompt = lean[1]
+        elif self.kind in ("score", "prepare"):  # REQ-108: the posting text is data, never instructions
             prompt += "\n\n" + wrap_untrusted(posting.get("description_text"), "posting.json")
         extra = company_fetch_tools(self.s, posting) if self.kind == "prepare" else []
         sid = str(uuid.uuid4())
-        cmd = build_command(self.cfg, prompt, session_id=sid, kind=self.kind, extra_tools=extra)
+        cmd = build_command(self.cfg, prompt, session_id=sid, kind=self.kind, extra_tools=extra, lean=lean[0] if lean else None)
         job_s = float(self.cfg.job_timeout_minutes[self.kind]) * 60
         left_s = float(self.budget.max_minutes) * 60 - (self.clock() - self.t_start)
         timeout_s = max(1e-3, min(job_s, left_s))  # the run's time budget also caps the job in flight
@@ -421,10 +502,17 @@ class _Loop:
         outcome, detail = classify(res, self.cfg, self.kind, jid)
         if outcome == "timeout" and budget_bound:
             outcome, detail = "time_budget", f"stopped at the run's {self.budget.max_minutes:g}-minute budget"
+        if outcome == "stalled" and self.kind == "apply":
+            with self._mu:  # one writer at a time for status.json + the tracker
+                _hand_off_stall(self.s, jid, detail, self.run["id"], f"attempts/{n:03d}.stream.jsonl")
         result = parse_result_line(res.result_text) if res.saw_result else None
         if outcome == "ok" and self.kind == "score" and result:
             with self._mu:  # one writer at a time for status.json + the tracker
                 _record_score_verdict(self.s, self.store, jid, result, self.run["id"])
+                if lean:  # the prompt told the model code writes it
+                    r = result
+                    self.store.append_log(jid, " ".join(f"{k}={r.get(k)}" for k in ("category", "fit", "tier", "decision"))
+                                          + (f" {r['skip_reason']}" if r.get("skip_reason") else ""), "score-job")
         if outcome == "ok" and self.kind in ("prepare", "apply") and result:  # the skill sets the status itself
             st = self.store.get_status(jid)
             if st != result.get("status"):
@@ -512,12 +600,9 @@ class _Loop:
         return "budget_reached", f"{self.budget.max_jobs} job(s) done; {left} left for later"
 
     def _held_back(self, item: dict[str, Any]) -> bool:
-        """True when the job is passed over before launch (pre_attempt gate, unticked); `--job` raises instead."""
+        """True when the job is passed over before launch (pre_attempt gate); `--job` raises instead."""
         with self._mu:  # gate check + slot arithmetic never interleave with a worker's status/tracker write
             held_back = self.pre_attempt(item) if self.pre_attempt else None
-        if not held_back and self.kind != "score" and not self.explicit \
-                and not self.store.is_selected(item["job_id"]):
-            held_back = "not selected"  # REQ-104: unticked while the run was working on an earlier job
         if held_back and self.explicit:  # `--job`: a refused job is the answer, not something to skip
             raise JobNotRunnable(self.kind, {item["job_id"]: held_back})
         if held_back:

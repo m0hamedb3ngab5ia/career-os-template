@@ -90,9 +90,13 @@ def test_allow_and_manual_rules():
     assert auto_submit_decision(job(tier=None, fit=75), p)[0] is False
 
 
-def test_tier_a_is_never_auto_even_if_allowed():
-    p = pol(enabled=True, allow=["tier_a"], manual=[])
-    assert auto_submit_decision(job(tier="A"), p) == (False, "manual: tier_a (never auto-submitted)")
+def test_tier_a_follows_config():
+    """User decision 2026-12-10: no hard-coded Tier A block; the manual/allow lists decide."""
+    assert auto_submit_decision(job(tier="A"), pol(enabled=True, allow=["tier_a"], manual=[])) == (True, "allowed: tier_a")
+    assert auto_submit_decision(job(tier="A"), pol(enabled=True, allow=["tier_a"], manual=["tier_a"])) == (
+        False, "manual: tier_a")
+    assert auto_submit_decision(job(tier="A"), pol(enabled=True, allow=["tier_b"], manual=[])) == (
+        False, "no allow rule matches")
 
 
 def test_safety_must_pass():
@@ -143,7 +147,7 @@ def test_example_config_documents_the_defaults():
 def test_default_manual_rule_is_fit_85_and_configurable():
     from careeros.runs.policy import DEFAULT_AUTO_SUBMIT
 
-    assert DEFAULT_AUTO_SUBMIT["manual"] == ["tier_a", "fit_gte_85"]
+    assert DEFAULT_AUTO_SUBMIT["manual"] == ["fit_gte_85"]
     p = pol(enabled=True, allow=["tier_b", "tier_c"])  # manual left at the default
     assert auto_submit_decision(job(tier="B", fit=85), p) == (False, "manual: fit_gte_85")
     assert auto_submit_decision(job(tier="B", fit=84), p) == (True, "allowed: tier_b")

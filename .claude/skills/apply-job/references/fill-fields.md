@@ -32,7 +32,7 @@ hit = answer_for(label, "profile/standard_answers.yaml", required=<field is mark
       whitespace-collapsed and lower-cased, equals the label normalized the same way. Missing → run
       `/answer-question <job_dir> "<label>" --limit <maxlength>` per
       `.claude/skills/answer-question/SKILL.md`. If it returns `needs_review` with a non-null `answer`
-      (class `standard` / `essay`, e.g. tier A flags every answer) and `auto_submit` is false (assisted mode,
+      (class `standard` / `essay`, e.g. a tier whose `review_required` lists `answers`) and `auto_submit` is false (assisted mode,
       `CAREEROS_AUTO_SUBMIT=0`): fill that best-effort answer, keep `needs_review: true` on its `answers.json`
       entry and list the question in the "Review & submit" Action Item text (section 5) so the candidate checks
       it before submitting. Otherwise (`answer` null: class `sensitive`, `salary_freeform` or `unknown` with

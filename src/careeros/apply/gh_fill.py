@@ -201,6 +201,11 @@ def fill(plan: dict[str, Any], page: Any, job_dir: str | Path, url: str | None =
         root.locator(ashby_fill.ready_selector() if ashby else '[id="email"]').first.wait_for()
     except Exception:
         pass
+    if not ashby:  # job-boards wires its uploader late: a file set earlier errors ('uploadFile') and never attaches
+        try:
+            page.wait_for_load_state("networkidle", timeout=15_000)
+        except Exception:
+            pass  # endless polling never idles: fill anyway
     filled, failed, skipped = 0, [], []
     hispanic = next((f.get("value") for f in plan["fields"] if f["field_id"] == "hispanic_ethnicity"), "No")
     for f in plan["fields"]:
@@ -246,18 +251,18 @@ def _tab_key(url: str) -> str:
     return (base[: -len("/application")] if base.endswith("/application") else base) + (f"?{query}" if query else "")
 
 
-def job_tab(ctx: Any, url: str) -> tuple[Any, bool]:
-    """One tab per job: reuse the tab already open on this posting (closing any duplicates), else open one.
-    Returns (page, fresh)."""
+def job_tab(b: Any, ctx: Any, url: str) -> tuple[Any, bool]:
+    """One tab per job: reuse the tab already open on this posting (closing any duplicates), else open one in the
+    background. Returns (page, fresh)."""
     same = [pg for pg in ctx.pages if _tab_key(pg.url) == _tab_key(url)]
     for extra in same[1:]:
         extra.close()
-    return (same[0], False) if same else (ctx.new_page(), True)
+    return (same[0], False) if same else (browser.background_page(b, ctx), True)
 
 
 def run(plan: dict[str, Any], job_dir: str | Path, *, cdp: str | None, profile_dir: str | Path,
         url: str | None = None) -> dict[str, Any]:
-    """Real use: fill in a new visible tab of the apply browser (your Chrome over `cdp`, or a detached dedicated
+    """Real use: fill in a new background tab (never takes focus) of the apply browser (your Chrome over `cdp`, or a detached dedicated
     profile on browser.DEFAULT_CDP), record the tab in application.json and return. The tab is never closed:
     you review and submit there, and it outlives this process and app rebuilds."""
     with sync_playwright() as p:
@@ -266,7 +271,7 @@ def run(plan: dict[str, Any], job_dir: str | Path, *, cdp: str | None, profile_d
             browser.ensure(cdp, profile_dir, p.chromium.executable_path)
         b = p.chromium.connect_over_cdp(cdp)
         ctx = b.contexts[0] if b.contexts else b.new_context()
-        page, fresh = job_tab(ctx, url or job_url(plan))
+        page, fresh = job_tab(b, ctx, url or job_url(plan))
         try:
             summary = fill(plan, page, job_dir, url)
         except Exception:
@@ -275,7 +280,6 @@ def run(plan: dict[str, Any], job_dir: str | Path, *, cdp: str | None, profile_d
             raise
         tab_id = ctx.new_cdp_session(page).send("Target.getTargetInfo")["targetInfo"]["targetId"]
         browser.save_record(job_dir, tab_id=tab_id, url=page.url, cdp=cdp)
-        page.bring_to_front()
         print(f"{browser.STAGED} ({summary['filled']} filled, {len(summary['failed'])} failed; "
-              "fill_summary.json): review + submit in the open tab", file=sys.stderr)
+              "fill_summary.json): review + submit in the open tab (in the background apply browser window)", file=sys.stderr)
         return summary  # leaving the block only disconnects: the browser and the tab stay open

@@ -1,13 +1,12 @@
 """Freshness first (user 2026-11-28): newer postings go first, fit breaks ties within the same post-age bucket;
 old postings are not disqualified (scout cut-offs stay the only filter). Target boards get their own frequent scout
-and a day-one alert before scoring; Today and the digest flag postings under `urgent_post_days` as urgent."""
+and a day-one alert before scoring; Today flags postings under `urgent_post_days` as urgent."""
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from careeros import notify
 from careeros.models import Posting
 from careeros.runs.config import DEFAULT_RANKING
 from careeros.runs.ranking import Candidate, age_bucket, is_urgent, rank
@@ -64,35 +63,6 @@ def test_score_queue_orders_by_post_day_before_quick_match():
     assert [r["job_id"] for r in queue] == ["new_lo", "old_hi"]
 
 
-# --- digest ---------------------------------------------------------------------------------------------------------
-
-@pytest.fixture
-def env(settings):
-    tr = Tracker(settings=settings)
-    tr.init()
-    settings.pipeline["notify"] = {"enabled": True, "email": "me@example.com", "send_at": "08:00"}
-    return settings, tr
-
-
-def _job(s, tr, n, fit, posted):
-    p = Posting(company=f"Co{n}", title=f"Role {n}", ats="greenhouse", ats_job_id=f"f{n}", description_text="x",
-                url=f"https://example.com/f{n}", posted_at=posted)
-    Store(s).save_posting(p)
-    tr.upsert_jobs([{"job_id": p.job_id, "company": p.company, "title": p.title, "status": "queued", "fit": fit,
-                     "date_found": "2026-11-27"}])
-    return p
-
-
-def test_digest_apply_section_newest_first_and_flags_urgent(env):
-    s, tr = env
-    _job(s, tr, 1, 95, "2026-11-10")
-    _job(s, tr, 2, 60, "2026-11-27")
-    body = notify.build_digest(s, date(2026, 11, 28))
-    assert body.index("Role 2") < body.index("Role 1")
-    row2, row1 = body.split("Role 2")[1].split("Role 1")[0], body.split("Role 1")[1].split("\n- ")[0]
-    assert "[urgent]" in row2 and "Posted 27 Nov" in row2 and "[urgent]" not in row1
-
-
 # --- day-one alert at target companies (before scoring) -------------------------------------------------------------
 
 def test_day_one_alert_for_new_target_posting_once(settings):
@@ -143,12 +113,27 @@ def test_top_picks_newest_first_urgent_and_started_pick_never_dropped(monkeypatc
     rec = [_pick(f"r{i}", 90 - i, "2026-11-27") for i in range(6)] + [_pick("old", 99, "2026-11-01")]
     kept = [_pick("started", 50, "2026-10-01")]
     monkeypatch.setattr(jobs, "list_jobs", lambda ix, tab, **kw: {"items": [dict(r) for r in
-                                                                            (kept if tab == "saved" else rec)]})
+                                                                            (kept if kw.get("job_ids") else rec)]})
     out = today.top_picks(None, NOW, closed=[], keep=["started"])
     ids = [r["job_id"] for r in out]
     assert len(ids) == today.TOP_PICKS and "started" in ids and "old" not in ids
     assert ids[:4] == ["r0", "r1", "r2", "r3"] and out[0]["urgent"] is True
     assert next(r for r in out if r["job_id"] == "started")["urgent"] is False
+
+
+def test_day_one_email_off_keeps_the_today_item_but_sends_nothing(settings):
+    from careeros.watch import alert_day_one
+
+    Tracker(settings=settings).init()
+    settings.companies["dream_list"] = ["Initech"]
+    settings.pipeline["notify"] = {"day_one_email": False}
+    p = Posting(company="Initech", title="Engineer", ats="greenhouse", ats_job_id="d9", description_text="x",
+                posted_at=(NOW - timedelta(hours=2)).isoformat())
+    Store(settings).save_posting(p)
+    sent = []
+    assert alert_day_one(settings, [p.job_id], now=NOW, send=lambda *a: sent.append(a) or "sent") == [p.job_id]
+    assert sent == [] and alert_day_one(settings, [p.job_id], now=NOW, send=lambda *a: "sent") == []
+    assert [i for i in Tracker(settings=settings).list_action_items() if i["JobID"] == p.job_id]
 
 
 def test_day_one_alert_error_never_fails_the_scout(settings, monkeypatch):
@@ -162,15 +147,6 @@ def test_day_one_alert_error_never_fails_the_scout(settings, monkeypatch):
     monkeypatch.setattr("careeros.watch.alert_day_one", lambda *a, **k: 1 / 0)
     status, detail = tick._run_one(tick.default_actions(settings)["scout"], "schedule")
     assert status == "ok" and "day_one_error" in detail
-
-
-def test_digest_newer_shown_job_beats_older_unseen_one(env):
-    s, tr = env
-    _job(s, tr, 1, 90, "2026-11-27")
-    notify._save(s, apply_shown=[Store(s).list_jobs()[0]["job_id"]])   # Role 1 was in an earlier email
-    _job(s, tr, 2, 95, "2026-11-05")                                   # unseen, but three weeks older
-    body = notify.build_digest(s, date(2026, 11, 28))
-    assert body.index("Role 1") < body.index("Role 2")
 
 
 def test_top_picks_pool_is_not_capped_at_fifty_best_fit(monkeypatch):
@@ -197,7 +173,6 @@ def test_undated_posting_ranks_last_in_runs_not_by_fetch_time(settings):
                     url=f"https://boards.greenhouse.io/x/jobs/{n}", posted_at=posted, fetched_at=NOW.isoformat(),
                     description_text="build apis " * 50)
         st.save_posting(p)
-        st.set_selected([p.job_id], True)
         ids.append(p.job_id)
     undated, dated = ids
     ranked, _ = select_candidates(settings, "score", load_runs_config(settings), NOW)

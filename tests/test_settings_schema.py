@@ -77,10 +77,11 @@ def test_every_field_is_well_formed():
 def test_policy_rows_are_locked_and_cover_the_four_rules():
     policies = [p for s in SECTIONS for g in s.groups for p in g.items if isinstance(p, Policy)]
     text = " ".join(p.label + " " + p.value for p in policies).lower()
-    for must in ("linkedin", "thank-you", "tier a", "never apply"):
+    for must in ("linkedin", "thank-you", "never apply"):
         assert must in text, must
+    assert "tier a" not in text  # user decision 2026-12-10: Tier A is no hard-coded submit block
     tier_a = next(f for _, f in _fields() if f.key == "tiers.A.auto_submit")
-    assert tier_a.locked and "never" in tier_a.note.lower()
+    assert not tier_a.locked and not tier_a.note
     auto = next(f for _, f in _fields() if f.key == "runs.auto_submit.enabled")
     assert auto.readonly and "never apply" in auto.note.lower()
 
@@ -288,7 +289,7 @@ def test_system_settings_sit_behind_advanced():
     assert adv == {"storage", "qa"}
     adv_groups = {(s.id, g.id) for s in SECTIONS for g in s.groups if g.advanced}
     assert adv_groups == {("general", "files"), ("general", "app"), ("general", "claude"),
-                          ("runs", "timeouts"), ("runs", "ranking"), ("runs", "retry")} | {
+                          ("runs", "timeouts"), ("runs", "ranking"), ("runs", "retry"), ("runs", "stuck")} | {
         ("safety", g) for g in ("ats", "scam", "ghost", "levels", "tier_a", "tier_b", "tier_c", "tier_rules", "volume")}
     app = get_section("general").group("app")
     assert {f.key for f in app.fields()} == {"ui.port", "ui.host", "ui.open_browser", "ui.watch_debounce_ms"}

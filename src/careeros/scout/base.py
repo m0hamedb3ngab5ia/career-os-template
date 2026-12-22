@@ -27,6 +27,29 @@ class FetchError(Exception):
     pass
 
 
+class RateLimited(FetchError):
+    """HTTP 429. `retry_after`: seconds from the Retry-After header (number or HTTP date), None when absent."""
+
+    def __init__(self, url: str, retry_after: float | None = None):
+        super().__init__(f"{url}: 429 Too Many Requests")
+        self.retry_after = retry_after
+
+
+def _retry_after(value: str | None) -> float | None:
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    from email.utils import parsedate_to_datetime
+
+    try:
+        return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+    except (TypeError, ValueError):
+        return None
+
+
 def html_to_text(raw: str | None) -> str:
     if not raw:
         return ""
@@ -50,9 +73,11 @@ def get_json(url: str, params: dict[str, Any] | None = None, retries: int = 1) -
             r = requests.get(url, params=params, headers=headers, timeout=TIMEOUT)
             if r.status_code == 404:
                 raise BoardNotFound(url)
+            if r.status_code == 429:  # retrying at once only digs deeper; the caller decides when to come back
+                raise RateLimited(url, _retry_after(r.headers.get("Retry-After")))
             r.raise_for_status()
             return r.json()
-        except BoardNotFound:
+        except (BoardNotFound, RateLimited):
             raise
         except (requests.RequestException, ValueError) as e:
             last = e

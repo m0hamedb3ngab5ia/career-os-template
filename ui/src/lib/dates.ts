@@ -1,4 +1,4 @@
-// Dates, times and percentages for the screens, all through Intl (docs/UI.md build checklist). The locale defaults
+// Dates, times and percentages for the screens, all through Intl (docs/_archive/UI.md build checklist). The locale defaults
 // to the browser's; tests pass one explicitly where the wording is the point. Relative words ("Tomorrow") come from
 // Intl.RelativeTimeFormat, so they follow the locale too.
 

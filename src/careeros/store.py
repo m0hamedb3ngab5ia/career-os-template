@@ -66,17 +66,21 @@ class Store:
     # --- posting -----------------------------------------------------------
 
     def save_posting(self, posting: Posting) -> Path:
+        from careeros import untrusted
+
         new = not self.exists(posting.job_id)
+        posting.description_text = untrusted.strip_invisible(posting.description_text)
+        posting.description_html = untrusted.strip_invisible(posting.description_html)
         path = self._write(posting.job_id, POSTING, posting.model_dump())
         if new:
             self.set_status(posting.job_id, "found", "posting stored by scout")
-            self.set_selected([posting.job_id], False)  # REQ-104: the user ticks jobs for the pipeline
         self._scan_injection(posting)
         return path
 
     def _scan_injection(self, posting: Posting) -> None:
         """REQ-109: flag a posting whose text looks like a prompt-injection attempt (flags.json + Action Item).
-        A clear (`clear_injection`) holds while the reasons stay the same; new reasons flag the job again."""
+        A clear (`clear_injection`) holds until a new reason appears; a flag whose reasons are all gone is lifted
+        and its Action Item closed."""
         from careeros import untrusted
 
         extra = (self.settings.pipeline.get("injection") or {}).get("extra_patterns") or []
@@ -85,7 +89,8 @@ class Store:
             flags = self.load_flags(posting.job_id)
             if not reasons and not flags.get("injection_suspected"):
                 return
-            if reasons == flags.get("injection_reasons"):
+            old = flags.get("injection_reasons") or []
+            if reasons == old or (reasons and flags.get("injection_cleared_at") and set(reasons) <= set(old)):
                 return
             flags.update(injection_suspected=bool(reasons), injection_reasons=reasons, injection_cleared_at=None)
             self._write(posting.job_id, FLAGS, flags)
@@ -96,9 +101,35 @@ class Store:
                        + ". Read it, then `careeros job clear-injection <id>` if it is safe",
                        "injection_suspected", job_id=posting.job_id, link=posting.url, priority="H",
                        needs="laptop", dedupe=True)
+        else:
+            self._close_injection_items(posting.job_id)
+
+    def rescan_injections(self) -> list[str]:
+        """Scan every flagged, uncleared job again with today's rules; ids whose flag is gone. The prepare run calls
+        it, so a fixed false positive frees jobs flagged before the fix."""
+        from careeros import untrusted
+
+        freed = []
+        for jid in self.iter_job_ids():
+            if not untrusted.blocked(self.load_flags(jid)) or (self._read(jid, POSTING) or {}).get("pruned"):
+                continue  # a pruned posting is only a preview: its text cannot prove it clean
+            if (p := self.load_posting(jid)) is None:
+                continue
+            self.save_posting(p)
+            if not untrusted.blocked(self.load_flags(jid)):
+                freed.append(jid)
+        return freed
+
+    def _close_injection_items(self, job_id: str) -> None:
+        from careeros.tracker import Tracker
+
+        tr = Tracker(settings=self.settings)
+        for it in tr.list_action_items(open_only=True):
+            if str(it.get("JobID") or "") == job_id and it.get("Type") == "injection_suspected":
+                tr.mark_action_done(str(it["ID"]))
 
     def _flags_lock(self, job_id: str):
-        """Serialise flags.json read-modify-writes (scout scan, select, clear) so no writer drops another's keys."""
+        """Serialise flags.json read-modify-writes (scout scan, clear) so no writer drops another's keys."""
         from careeros.runs import locks
 
         d = self.jobs_dir.parent / "locks" / "flags"
@@ -107,17 +138,6 @@ class Store:
 
     def load_flags(self, job_id: str) -> dict[str, Any]:
         return self._read(job_id, FLAGS) or {}
-
-    def is_selected(self, job_id: str) -> bool:
-        """REQ-104: ticked for prepare/apply. A job from before the flag (no `selected` key) counts as ticked."""
-        return bool(self.load_flags(job_id).get("selected", True))
-
-    def set_selected(self, job_ids: Iterable[str], selected: bool) -> None:
-        for jid in job_ids:
-            with self._flags_lock(jid):
-                flags = self.load_flags(jid)
-                flags["selected"] = selected
-                self._write(jid, FLAGS, flags)
 
     def set_flag(self, job_id: str, key: str, value: Any) -> None:
         with self._flags_lock(job_id):
@@ -132,12 +152,7 @@ class Store:
             flags["injection_cleared_at"] = now_iso()
             flags["injection_cleared_via"] = via  # audit: who said "I checked it"
             self._write(job_id, FLAGS, flags)
-        from careeros.tracker import Tracker
-
-        tr = Tracker(settings=self.settings)
-        for it in tr.list_action_items(open_only=True):
-            if str(it.get("JobID") or "") == job_id and it.get("Type") == "injection_suspected":
-                tr.mark_action_done(str(it["ID"]))
+        self._close_injection_items(job_id)
         return flags
 
     def load_posting(self, job_id: str) -> Posting | None:

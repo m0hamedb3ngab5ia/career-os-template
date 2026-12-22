@@ -72,16 +72,9 @@ export interface paths {
   "/api/jobs/score": {
     /**
      * Score Jobs
-     * @description REQ-137 Score now: one score run over exactly these jobs; never ticks them. Unknown id -> 404, nothing started.
+     * @description REQ-137 Score now: one score run over exactly these jobs. Unknown id -> 404, nothing started.
      */
     post: operations["score_jobs_api_jobs_score_post"];
-  };
-  "/api/jobs/select": {
-    /**
-     * Select Jobs
-     * @description REQ-104: tick/untick jobs for prepare/apply runs (flags.json `selected`). Any unknown id -> 404, none set.
-     */
-    post: operations["select_jobs_api_jobs_select_post"];
   };
   "/api/jobs/tabs": {
     /** Job Tabs */
@@ -116,8 +109,8 @@ export interface paths {
   "/api/jobs/{job_id}/check/tailor": {
     /**
      * Check Tailor
-     * @description "Prepare application" (REQ-114): the one `run prepare --job` per check (ticks the job, REQ-104); below
-     * threshold it tailors from master (REQ-116). 409 otherwise. "Cancel" needs no call: the job stays unticked.
+     * @description "Prepare application" (REQ-114): the one `run prepare --job` per check; below threshold it
+     * tailors from master (REQ-116). 409 otherwise.
      */
     post: operations["check_tailor_api_jobs__job_id__check_tailor_post"];
   };
@@ -161,7 +154,7 @@ export interface paths {
     /**
      * Start Job Pipeline
      * @description Run the job's next stage as a detached `careeros run <kind> --job <id>`; approve_continue first moves
-     * needs_review -> queued. 409 when a run is active or paused, or the job is not runnable (Tier A never applies).
+     * needs_review -> queued. 409 when a run is active or paused, or the job is not runnable.
      */
     post: operations["start_job_pipeline_api_jobs__job_id__pipeline_post"];
   };
@@ -1005,8 +998,6 @@ export interface components {
       reasons?: components["schemas"]["Reasons"] | null;
       /** Safety */
       safety: string | null;
-      /** Selected */
-      selected: number | null;
       /** Status */
       status: string | null;
       /** Tier */
@@ -1054,8 +1045,6 @@ export interface components {
       qa_score: number | null;
       /** Safety */
       safety: string | null;
-      /** Selected */
-      selected: number | null;
       /** Status */
       status: string | null;
       /** Tier */
@@ -1714,13 +1703,6 @@ export interface components {
       /** Weekly Target */
       weekly_target: number;
     };
-    /** SelectBody */
-    SelectBody: {
-      /** Ids */
-      ids: string[];
-      /** Selected */
-      selected: boolean;
-    };
     /** SettingGroup */
     SettingGroup: {
       /** Rows */
@@ -2227,7 +2209,7 @@ export interface operations {
   };
   /**
    * Score Jobs
-   * @description REQ-137 Score now: one score run over exactly these jobs; never ticks them. Unknown id -> 404, nothing started.
+   * @description REQ-137 Score now: one score run over exactly these jobs. Unknown id -> 404, nothing started.
    */
   score_jobs_api_jobs_score_post: {
     requestBody: {
@@ -2240,33 +2222,6 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["PipelineStarted"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /**
-   * Select Jobs
-   * @description REQ-104: tick/untick jobs for prepare/apply runs (flags.json `selected`). Any unknown id -> 404, none set.
-   */
-  select_jobs_api_jobs_select_post: {
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SelectBody"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": {
-            [key: string]: unknown;
-          };
         };
       };
       /** @description Validation Error */
@@ -2451,8 +2406,8 @@ export interface operations {
   };
   /**
    * Check Tailor
-   * @description "Prepare application" (REQ-114): the one `run prepare --job` per check (ticks the job, REQ-104); below
-   * threshold it tailors from master (REQ-116). 409 otherwise. "Cancel" needs no call: the job stays unticked.
+   * @description "Prepare application" (REQ-114): the one `run prepare --job` per check; below threshold it
+   * tailors from master (REQ-116). 409 otherwise.
    */
   check_tailor_api_jobs__job_id__check_tailor_post: {
     parameters: {
@@ -2644,7 +2599,7 @@ export interface operations {
   /**
    * Start Job Pipeline
    * @description Run the job's next stage as a detached `careeros run <kind> --job <id>`; approve_continue first moves
-   * needs_review -> queued. 409 when a run is active or paused, or the job is not runnable (Tier A never applies).
+   * needs_review -> queued. 409 when a run is active or paused, or the job is not runnable.
    */
   start_job_pipeline_api_jobs__job_id__pipeline_post: {
     parameters: {

@@ -88,8 +88,8 @@ def test_unknown_locked_and_readonly_fields_are_refused(root):
                                                     "pipeline:nope": 1})
     assert "can't be changed" in e.value.fields["pipeline:runs.auto_submit.enabled"]
     assert "pipeline:nope" in e.value.fields
-    with pytest.raises(SettingsInvalid):
-        settings_io.save_section(_s(root), "safety", {"targets:tiers.A.auto_submit": True})
+    # user decision 2026-12-10: Tier A auto-submit is an ordinary setting now, no longer locked
+    settings_io.save_section(_s(root), "safety", {"targets:tiers.A.auto_submit": True})
 
 
 def test_cross_field_check_names_the_field(root):

@@ -1,7 +1,7 @@
 # UI redesign — audit, IA, screens, batch builder, PR plan
 
-Status: **proposal, awaiting approval**. No code changes here. Complements `docs/UI.md` (current spec); once a slice
-lands, `docs/UI.md` is updated to match. Examples use fictional companies only.
+Status: **proposal, awaiting approval**. No code changes here. Complements `docs/_archive/UI.md` (current spec); once a slice
+lands, `docs/_archive/UI.md` is updated to match. Examples use fictional companies only.
 
 Product questions every screen answers: **what is happening · what needs me · what do I do next · what can
 automation handle**. System machinery (skills, CLI, files, run ids, check codes) stays one click down.
@@ -95,7 +95,7 @@ continue", "Scout", "Catch up". Nav label "Inbox & Follow-ups", "Action Items".
 
 ### 1.8 Responsive assumptions
 
-Desktop sidebar layout + 390px phone companion (`docs/UI.md` "Screens"). Each feature CSS module has its own single
+Desktop sidebar layout + 390px phone companion (`docs/_archive/UI.md` "Screens"). Each feature CSS module has its own single
 `max-width` breakpoint (no shared token); `pointer: coarse` tweaks in kit. Kanban relies on horizontal scroll at
 phone width. Tables (Jobs) scroll horizontally on phone. No phone-specific navigation beyond the collapsed sidebar.
 

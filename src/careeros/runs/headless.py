@@ -29,10 +29,14 @@ from typing import Any, Callable, Iterable
 from careeros.runs.config import KIND_FLAGS, KIND_ONLY_TOOLS, RunsConfig, allowed_tools_for
 
 OUTCOMES = ("ok", "usage_limit", "auth_required", "permission_denied", "timeout", "cancelled", "skill_error",
-            "invalid_result", "error", "time_budget")  # time_budget: the runner cut the job at the run's budget
+            "invalid_result", "error", "time_budget", "stalled")  # time_budget: the runner cut the job at the run's budget
+# Stall guard (user 2026-12-14, JobScore AGREE page): a browser session that repeats one action or goes silent is
+# killed and handed off, never left to hang until the job timeout. Calibration knobs, not config yet.
+STALL_REPEATS = 5     # the same browser tool call this many times in a row
+STALL_IDLE_S = 180.0  # no stream event this long once the session has used the browser
 # An outcome that ends the whole run at once (the next job would hit the same wall).
 HARD_STOPS = ("usage_limit", "auth_required", "permission_denied", "cancelled")
-RESULT_RE = re.compile(r"^\s*RESULT:\s*(\{.*\})\s*$")
+RESULT_RE = re.compile(r"^[\s`*>\-]*RESULT:[*\s]*(\{.*\})[\s`*]*$")  # tolerates `RESULT: ..`, - **RESULT:** ..
 SCORE_DECISIONS = ("prepare", "skip")
 PREPARE_STATUSES = ("queued", "needs_review", "skipped")
 # apply-job sets applied | needs_review itself; a refused/failed attempt leaves the job where it was.
@@ -64,13 +68,20 @@ class HeadlessResult:
     bad_lines: int = 0
     events: int = 0
     duration_s: float = 0.0
+    stalled: str = ""      # why the stall guard killed the session ("" = it did not)
+    last_url: str = ""     # the last URL the session navigated to (for the hand-off)
+    browser_used: bool = False
+    last_event_t: float = 0.0
+    _sig: str = field(default="", repr=False)
+    _repeats: int = field(default=0, repr=False)
 
     def summary(self) -> dict[str, Any]:
         return {"exit_code": self.exit_code, "timed_out": self.timed_out, "cancelled": self.cancelled,
                 "session_id": self.session_id, "subtype": self.subtype, "is_error": self.is_error,
                 "num_turns": self.num_turns, "cost_usd": self.cost_usd,
                 "permission_denials": [d.get("tool_name") for d in self.permission_denials],
-                "api_errors": self.api_errors, "events": self.events, "duration_s": round(self.duration_s, 1)}
+                "api_errors": self.api_errors, "events": self.events, "duration_s": round(self.duration_s, 1),
+                **({"stalled": self.stalled, "last_url": self.last_url} if self.stalled else {})}
 
 
 def untrusted(text: Any, source: str) -> str:
@@ -92,10 +103,19 @@ def skill_prompt(prompt: str) -> str:
     return f"Read .claude/skills/{m.group(1)}/SKILL.md and follow it for: {m.group(2)}" if m else prompt
 
 
+LEAN_SYSTEM_PROMPT = ("You are a headless career-os worker. Follow the skill text below exactly; use only the "
+                      "allowed tools; end with the RESULT line the skill asks for.")
+
+
 def build_command(cfg: RunsConfig, prompt: str, session_id: str | None = None, kind: str | None = None,
-                  extra_tools: list[str] | tuple = ()) -> list[str]:
+                  extra_tools: list[str] | tuple = (), lean: str | None = None) -> list[str]:
+    """`lean` (claude only) = the shared text (skill, config, profile), sent as the system prompt: the CLI caches that
+    block on its own, so the next job reads it instead of writing it again. The prompt then
+    carries only the job, and slash commands, MCP servers, unlisted tool definitions and the default system prompt
+    are left out (about 1/3 of the per-call context)."""
+    model = cfg.models.get(kind or "") or cfg.model
     if cfg.cli != "claude":  # no --allowedTools, session id or settings sources: their sandbox is the limit
-        cmd = list(cfg.headless_cmd) + (["-m", cfg.model] if cfg.model else [])
+        cmd = list(cfg.headless_cmd) + (["-m", model] if model else [])
         return cmd + (["-p"] if cfg.cli == "gemini" else []) + [skill_prompt(prompt)]
     cmd, it = [], iter(cfg.headless_cmd)
     # the per-kind list is the only allowlist: drop any configured one (and its value). KIND_ONLY kinds also load
@@ -119,10 +139,15 @@ def build_command(cfg: RunsConfig, prompt: str, session_id: str | None = None, k
     cmd += [f for f in KIND_FLAGS.get(kind or "", []) if f not in cmd]
     if not any(a.startswith("--setting-sources") for a in cmd):  # user-scope hooks (Stop) would eat the RESULT line
         cmd += ["--setting-sources", "project" if kind in KIND_ONLY_TOOLS else "project,local"]
-    if cfg.model and "--model" not in cmd:
-        cmd += ["--model", cfg.model]
+    if model and "--model" not in cmd:
+        cmd += ["--model", model]
     if session_id and "--session-id" not in cmd:
         cmd += ["--session-id", session_id]
+    if lean:
+        names = list(dict.fromkeys(t.split("(")[0] for t in tools))
+        cmd += ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--disable-slash-commands",
+                "--system-prompt", f"{LEAN_SYSTEM_PROMPT}\n\n{lean}"] + (["--tools", ",".join(names)] if names else [])
+        return cmd + ["--", prompt]  # --mcp-config takes several values: without `--` it eats the prompt
     return cmd + [prompt]
 
 
@@ -147,8 +172,10 @@ def feed(r: HeadlessResult, line: str) -> None:
         for s in ev.get("mcp_servers") or []:
             if isinstance(s, dict) and s.get("name"):
                 r.mcp_status[str(s["name"])] = str(s.get("status") or "")
-    elif kind == "assistant" and ev.get("error"):
-        r.api_errors.append(str(ev["error"]))
+    elif kind == "assistant":
+        if ev.get("error"):
+            r.api_errors.append(str(ev["error"]))
+        _track_browser(r, ev)
     elif kind == "rate_limit_event":
         info = ev.get("rate_limit_info") or {}
         if str(info.get("status") or "").lower() == "rejected":
@@ -177,6 +204,23 @@ def feed(r: HeadlessResult, line: str) -> None:
         r.result_text = str(err.get("message") if isinstance(err, dict) else err or "")
     elif kind == "message" and ev.get("role") == "assistant":
         r.result_text = (r.result_text if ev.get("delta") else "") + str(ev.get("content") or "")
+
+
+def _track_browser(r: HeadlessResult, ev: dict[str, Any]) -> None:
+    """Stall guard input: the last URL and how often the same browser call repeated in a row."""
+    content = (ev.get("message") or {}).get("content") if isinstance(ev.get("message"), dict) else None
+    for c in content if isinstance(content, list) else []:
+        if not (isinstance(c, dict) and c.get("type") == "tool_use" and "chrome" in str(c.get("name"))):
+            continue
+        r.browser_used = True
+        inp = c.get("input") if isinstance(c.get("input"), dict) else {}
+        if isinstance(inp.get("url"), str):
+            r.last_url = inp["url"]
+        sig = f"{c.get('name')}:{json.dumps(inp, sort_keys=True)}"
+        r._repeats = r._repeats + 1 if sig == r._sig else 1
+        r._sig = sig
+        if r._repeats >= STALL_REPEATS and not r.stalled:
+            r.stalled = f"same browser action {r._repeats} times in a row ({str(c.get('name')).rsplit('__', 1)[-1]})"
 
 
 def parse_stream(lines: Iterable[str]) -> HeadlessResult:
@@ -236,6 +280,8 @@ def classify(r: HeadlessResult, cfg: RunsConfig, stage: str, job_id: str) -> tup
     """(outcome, detail). `detail` is for humans; it never carries a reset time parsed from text."""
     if r.cancelled:
         return "cancelled", "run cancelled"
+    if r.stalled:
+        return "stalled", f"{r.stalled}; last url {r.last_url or 'unknown'}"
     if r.timed_out:
         return "timeout", f"no final result within {cfg.job_timeout_minutes.get(stage)} min; process killed"
     if any(e in _AUTH_ERRORS for e in r.api_errors):
@@ -247,7 +293,7 @@ def classify(r: HeadlessResult, cfg: RunsConfig, stage: str, job_id: str) -> tup
                         for name, st in r.mcp_status.items())]
     if need_auth:
         return "auth_required", f"MCP server(s) {', '.join(need_auth)} need auth: run `claude` and /mcp once"
-    if stage == "apply" and r.saw_init and not chrome_connected(r):
+    if stage in ("apply", "inbox_sync") and r.saw_init and not chrome_connected(r):
         return "auth_required", ("Chrome not connected (claude-in-chrome MCP missing at startup): open Chrome, "
                                  "check the Claude extension is on and signed in, then rerun")
     res = parse_result_line(r.result_text) if r.saw_result else None
@@ -278,6 +324,9 @@ def classify(r: HeadlessResult, cfg: RunsConfig, stage: str, job_id: str) -> tup
     if "error" in res:
         if "mcp_unavailable" in str(res["error"]).lower():
             return "auth_required", f"the skill could not use its MCP server ({res['error']}): run `claude`, /mcp"
+        if str(res["error"]) in ("chrome_not_connected", "gmail_signed_out"):  # inbox-sync reads Gmail in Chrome
+            return "auth_required", (f"{res['error']}: open Chrome with the Claude extension on, sign in to Gmail "
+                                     "there, then rerun")
         return "skill_error", str(res["error"])[:200]
     if stage == "apply" and res.get("outcome") == "failed":
         reason = str(res.get("reason") or "")
@@ -305,13 +354,14 @@ Invoke = Callable[[list[str], str, dict[str, str], float, Path], HeadlessResult]
 
 
 def invoke(cmd: list[str], cwd: str, env: dict[str, str], timeout_s: float, stream_path: Path,
-           cancel: threading.Event | None = None) -> HeadlessResult:
+           cancel: threading.Event | None = None, idle_s: float = STALL_IDLE_S) -> HeadlessResult:
     """Run `cmd`, tee stdout (stream-json) to `stream_path`, fold events into a HeadlessResult. Kills the whole
-    process group on timeout or cancel."""
+    process group on timeout, cancel or a stall (`r.stalled`: a repeated browser call, or `idle_s` without any
+    event once the browser was used)."""
     from careeros.credentials import redactor_for_root
 
     r = HeadlessResult()
-    start = time.monotonic()
+    start = r.last_event_t = time.monotonic()
     stream_path.parent.mkdir(parents=True, exist_ok=True)
     # stored login passwords (file + keychain) never reach the run log or the result; read once here, so a
     # `creds set` during this run is not masked until the next run
@@ -330,6 +380,7 @@ def invoke(cmd: list[str], cwd: str, env: dict[str, str], timeout_s: float, stre
                 line = redact(line)
                 f.write(line)
                 f.flush()
+                r.last_event_t = time.monotonic()
                 feed(r, line)
 
     def pump_err() -> None:
@@ -349,6 +400,11 @@ def invoke(cmd: list[str], cwd: str, env: dict[str, str], timeout_s: float, stre
                 break
             if time.monotonic() >= deadline:
                 r.timed_out = True
+                _kill(proc)
+                break
+            if r.browser_used and not r.stalled and time.monotonic() - r.last_event_t > idle_s:
+                r.stalled = f"no progress for {idle_s:g} s"
+            if r.stalled:
                 _kill(proc)
                 break
             time.sleep(0.1)

@@ -1,6 +1,6 @@
 # career-os web UI (frontend)
 
-React + TypeScript app served by `careeros ui` (see `docs/UI.md`). The build lands in
+React + TypeScript app served by `careeros ui` (see `docs/_archive/UI.md`). The build lands in
 `src/careeros/ui/static/` and is **committed**, so running the app never needs Node.
 
 ```sh

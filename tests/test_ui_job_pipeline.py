@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from careeros.ui.services.job_pipeline import APPLY_STAGED, STAGE_NOTE, TIER_A_NOTE, compute_state, review_reasons
+from careeros.ui.services.job_pipeline import APPLY_STAGED, STAGE_NOTE, compute_state, review_reasons
 
 pytestmark = pytest.mark.unit
 
@@ -42,15 +42,14 @@ def test_needs_review_without_qa_pass_offers_a_forced_re_prepare():
         ("review", "continue", "prepare", True, None)
 
 
-def test_tier_a_offers_an_assisted_apply_in_review_and_when_queued():
-    """Tier A is not refused: the apply stage is offered as fill & stage for review, with a note; the runner passes
-    CAREEROS_AUTO_SUBMIT=0 so the run never submits it."""
+def test_tier_a_follows_the_per_job_auto_submit_flag_like_any_tier():
+    """Tier A is not special: the label and note come from `auto_submit` (the policy verdict for this job)."""
     for status, action in (("needs_review", "approve_continue"), ("queued", "continue"), ("prepared", "continue")):
         st = compute_state(status, SCORE_A, PREPARED, {"pass": True})
         assert (st["next_action"], st["next_kind"], st["blocked_reason"]) == (action, "apply", None), status
-        assert st["next_label"] == "Prepare & stage for review" and st["note"] == TIER_A_NOTE, status
-    b = compute_state("queued", SCORE_B, PREPARED, {"pass": True}, auto_submit=True)
-    assert b["note"] is None and b["next_label"] == "Continue pipeline"
+        assert st["note"] == STAGE_NOTE, status
+    on = compute_state("queued", SCORE_A, PREPARED, {"pass": True}, auto_submit=True)
+    assert (on["next_label"], on["note"]) == ("Continue pipeline", None)
     staged = compute_state("needs_review", SCORE_A, PREPARED, {"pass": True}, apply_session={"outcome": "staged"})
     assert staged["next_action"] is None and staged["blocked_reason"] == APPLY_STAGED and staged["note"] is None
 
@@ -62,8 +61,6 @@ def test_apply_is_labelled_stage_for_review_for_every_tier_while_auto_submit_is_
     assert (on["next_label"], on["note"]) == ("Continue pipeline", None)
     gate = compute_state("needs_review", SCORE_B, PREPARED, {"pass": True})  # the Approve gate keeps its label
     assert (gate["next_label"], gate["note"]) == ("Approve & continue", STAGE_NOTE)
-    tier_a = compute_state("queued", SCORE_A, PREPARED, {"pass": True}, auto_submit=True)  # never submitted
-    assert (tier_a["next_label"], tier_a["note"]) == ("Prepare & stage for review", TIER_A_NOTE)
 
 
 def test_a_staged_session_blocks_a_queued_job_too():

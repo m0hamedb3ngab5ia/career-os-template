@@ -68,7 +68,7 @@ def test_jobs_list_filters_and_paging(client):
     assert [j["location"] for j in remote["items"]] == ["Remote"]
     assert client.get("/api/jobs", params={"location": "new york"}).json()["total"] == 7
     tabs = {t["key"]: t["count"] for t in client.get("/api/jobs/tabs", params={"location": "remote"}).json()["tabs"]}
-    assert tabs == {"recommended": 0, "inprogress": 0, "notscored": 0, "saved": 1, "applied": 0}
+    assert tabs == {"recommended": 1, "inprogress": 0, "notscored": 0, "applied": 0}
     xlsx = client.post("/api/jobs/export", headers={"x-careeros": "1"},
                        json={"location": "remote", "sort": "-fit", "columns": ["company"]})
     assert xlsx.status_code == 200
@@ -100,7 +100,7 @@ def test_jobs_column_filters_facets_tabs_and_export(client):
     assert loc_facet == {"field": "location", "values": [{"value": "Remote", "count": 1}]}
     assert client.get("/api/jobs/facets", params={"field": "url"}).status_code == 400
     tabs = {t["key"]: t["count"] for t in client.get("/api/jobs/tabs", params={"fit_min": 85}).json()["tabs"]}
-    assert tabs == {"recommended": 0, "inprogress": 2, "notscored": 0, "saved": 0, "applied": 1}
+    assert tabs == {"recommended": 0, "inprogress": 2, "notscored": 0, "applied": 1}
     xlsx = client.post("/api/jobs/export", headers={"x-careeros": "1"},
                        json={"company": ["Hooli"], "fit_min": 80, "columns": ["company"]})
     assert xlsx.status_code == 200
@@ -515,25 +515,8 @@ def test_application_open_refuses_when_own_chrome_not_connected(client, data, mo
     assert client.post(f"/api/jobs/{jid}/application/open", headers=h).json() == {"action": "focused"}
 
 
-def test_jobs_select_endpoint_sets_flag(client, data):
-    """REQ-104: POST /api/jobs/select ticks/unticks jobs (flags.json `selected`); unknown ids -> 404, nothing set."""
-    from careeros.store import Store
-
-    store = Store(data["settings"])
-    ids = sorted(store.iter_job_ids())[:2]
-    r = client.post("/api/jobs/select", headers={"x-careeros": "1"}, json={"ids": ids, "selected": False})
-    assert r.status_code == 200, r.text
-    assert r.json() == {"ids": ids, "selected": False}
-    assert not any(store.is_selected(j) for j in ids)
-    r = client.post("/api/jobs/select", headers={"x-careeros": "1"}, json={"ids": [ids[0], "nope"], "selected": True})
-    assert r.status_code == 404 and "nope" in r.text
-    assert not store.is_selected(ids[0])
-    assert client.post("/api/jobs/select", headers={"x-careeros": "1"}, json={"ids": ids, "selected": True}).status_code == 200
-    assert all(store.is_selected(j) for j in ids)
-
-
-def test_jobs_list_shows_selected_and_injection_and_clear(client, data):
-    """REQ-104/109: list rows carry `selected` + uncleared injection reasons; POST injection/clear = "I checked it"."""
+def test_jobs_list_shows_injection_and_clear(client, data):
+    """REQ-109: list rows carry uncleared injection reasons; POST injection/clear = "I checked it"."""
     from careeros.store import Store
 
     store = Store(data["settings"])
@@ -541,9 +524,9 @@ def test_jobs_list_shows_selected_and_injection_and_clear(client, data):
     jid = sorted(store.iter_job_ids())[0]
     assert client.post(f"/api/jobs/{jid}/injection/clear", headers=h).status_code == 409  # not flagged
     store._write(jid, "flags.json", {"injection_suspected": True, "injection_reasons": ["hidden text"]})
-    client.post("/api/jobs/select", headers=h, json={"ids": [jid], "selected": False})
+    client.app.state.ctx.index.update_jobs([jid])
     row = next(r for r in client.get("/api/jobs").json()["items"] if r["job_id"] == jid)
-    assert (row["selected"], row["injection"]) == (0, "hidden text")
+    assert row["injection"] == "hidden text"
     r = client.post(f"/api/jobs/{jid}/injection/clear", headers=h)
     assert r.status_code == 200, r.text
     flags = store.load_flags(jid)

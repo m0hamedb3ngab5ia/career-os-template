@@ -1,5 +1,5 @@
 // Today screen types. API shapes are generated from the FastAPI OpenAPI schema (src/api/schema.gen.ts, see
-// docs/UI.md "API types (generated)"): GET /api/status (services/status.py), /api/meta (services/meta.py) and
+// docs/_archive/UI.md "API types (generated)"): GET /api/status (services/status.py), /api/meta (services/meta.py) and
 // /api/today (services/today.py). The run store's pause / catch-up files (open mappings in the schema) and the
 // runs write replies stay hand-written here.
 import type { components } from "../../api/schema.gen";

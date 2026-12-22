@@ -83,6 +83,7 @@ ATS_DOMAINS: dict[str, tuple[str, ...]] = {
     "rippling": ("rippling.com", "rippling-ats.com"),
     "gem": ("gem.com",),
     "dover": ("dover.com", "dover.io"),
+    "jobscore": ("jobscore.com",),
 }
 KNOWN_ATS_DOMAINS: frozenset[str] = frozenset(d for ds in ATS_DOMAINS.values() for d in ds)
 

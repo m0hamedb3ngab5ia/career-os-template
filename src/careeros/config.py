@@ -22,7 +22,7 @@ VOLUME_INTS = {
     "same_company_cooldown_days": (30, 0),
     "deadline_cluster_days": (7, 0),
 }
-COMPANY_CAP_KEYS = ("max", "window_days", "aliases")
+COMPANY_CAP_KEYS = ("max", "window_days", "cooldown_days", "aliases")
 
 _SUFFIX_RE = re.compile(
     r"\b(inc|llc|ltd|corp|corporation|co|plc|lp|l\.p\.|limited|holdings|group|technologies)\b\.?",
@@ -94,6 +94,9 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {"_items": data} if data else {}
 
 
+URL_PATH_KEYS = {"apply_cdp"}  # paths.* keys holding URLs: kept as strings, never root-joined
+
+
 @dataclass
 class Settings:
     root: Path
@@ -104,7 +107,7 @@ class Settings:
     pipeline: dict[str, Any] = field(default_factory=dict)
     profile: dict[str, Any] = field(default_factory=dict)
     standard_answers: dict[str, Any] = field(default_factory=dict)
-    paths: dict[str, Path] = field(default_factory=dict)
+    paths: dict[str, Path | str] = field(default_factory=dict)
 
     @classmethod
     def load(cls, root: Path | None = None) -> "Settings":
@@ -115,7 +118,9 @@ class Settings:
         s = cls(root=root, **cfg)
         raw_paths = s.pipeline.get("paths", {}) or {}
         for key, val in raw_paths.items():
-            if isinstance(val, str):
+            if isinstance(val, str) and key in URL_PATH_KEYS:  # a CDP address (http://127.0.0.1:9333), not a file
+                s.paths[key] = val
+            elif isinstance(val, str):
                 try:
                     p = Path(val).expanduser()
                 except RuntimeError as e:  # ~unknownuser/...: a field error, not a crash
@@ -124,7 +129,7 @@ class Settings:
                 s.paths[key] = p if p.is_absolute() else (root / p).resolve()
         tracker = raw_paths.get("tracker_xlsx")  # null/absent = the default below
         if tracker is not None and (not isinstance(tracker, str) or not tracker.strip()
-                                    or s.paths["tracker_xlsx"].is_dir()):
+                                    or Path(s.paths["tracker_xlsx"]).is_dir()):
             raise ConfigError("config/pipeline.yaml: paths.tracker_xlsx must be a file path like "
                               f"data/JobTracker.xlsx, got {raw_paths['tracker_xlsx']!r}")
         s.paths.setdefault("jobs_dir", root / "data" / "jobs")
@@ -358,6 +363,8 @@ def _check_company_caps(caps: Any) -> None:
             raise ConfigError(f"{where}.{name}.max must be a whole number >= 1, got {cap['max']!r}")
         if "window_days" in cap and not _whole(cap["window_days"], 1):
             raise ConfigError(f"{where}.{name}.window_days must be a whole number >= 1, got {cap['window_days']!r}")
+        if "cooldown_days" in cap and not _whole(cap["cooldown_days"], 0):
+            raise ConfigError(f"{where}.{name}.cooldown_days must be a whole number >= 0, got {cap['cooldown_days']!r}")
         aliases = cap.get("aliases")
         if aliases is not None and not (isinstance(aliases, list) and all(isinstance(a, str) for a in aliases)):
             raise ConfigError(f"{where}.{name}.aliases must be a list of company names")

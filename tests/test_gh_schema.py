@@ -340,3 +340,17 @@ def test_extras_employment_past_role_has_end_date_and_no_box():
     assert f["title-0"]["value"] == "Developer"
     assert f["end-date-month-0"]["value"] == "March" and f["end-date-year-0"]["value"] == "2025"
     assert "current-role-0_1" not in f
+
+
+def test_custom_eeo_question_answered_from_eeo_block(tmp_path):
+    """HRT asks gender/veteran/race as custom questions, not the compliance block: same eeo answers apply."""
+    from careeros.apply import gh_schema
+    p = tmp_path / "sa.yaml"
+    p.write_text("answers: []\neeo:\n  gender: Male\n  veteran: I am not a protected veteran\n", encoding="utf-8")
+    fields = [{"field_id": "question_1", "label": "What is your gender?", "type": "select", "required": True,
+               "options": ["Female", "Male", "Decline to self identify"]},
+              {"field_id": "question_2", "label": "Are you a veteran?", "type": "select", "required": True,
+               "options": ["I am a protected veteran", "I am not a protected veteran"]}]
+    rows = gh_schema.build_plan(fields, profile={"identity": {}}, answers_path=p, files={}, ident={},
+                                extras=False)["fields"]
+    assert [(r["value"], r["source"]) for r in rows] == [("Male", "eeo"), ("I am not a protected veteran", "eeo")]

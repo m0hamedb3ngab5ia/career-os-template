@@ -87,20 +87,20 @@ def test_response_rate_breakdown(data, idx):
 
 def test_tabs_count_each_view(data, idx):
     tabs = {t["key"]: t for t in jobs_svc.tabs(idx, closed(data))}
-    assert list(tabs) == ["recommended", "inprogress", "notscored", "saved", "applied"]
-    assert tabs["recommended"]["count"] == 0        # fixture jobs carry no `selected` flag: all count as ticked
-    assert tabs["saved"]["count"] == 2              # ticked, not in progress, not skipped, not applied-or-later
+    assert list(tabs) == ["recommended", "inprogress", "notscored", "applied"]
+    assert tabs["recommended"]["count"] == 1        # scored, not started
+    assert tabs["notscored"]["count"] == 1
     assert tabs["inprogress"]["count"] == 2         # queued + needs_review
     assert tabs["applied"]["count"] == 3            # applied + interview + rejected (Closed stage)
     assert {t["key"]: t["count"] for t in jobs_svc.tabs(idx, closed(data), q="hooli")}["applied"] == 1
     by_loc = {t["key"]: t["count"] for t in jobs_svc.tabs(idx, closed(data), location="REMOTE")}
-    assert by_loc["applied"] == 0 and by_loc["saved"] == 1
+    assert by_loc["applied"] == 0 and by_loc["recommended"] == 1
 
 
 def test_list_by_tab_and_next_action(data, idx):
     page = jobs_svc.list_jobs(idx, tab="applied", closed=closed(data))
     assert {j["company"] for j in page["items"]} == {"Hooli", "Stark Industries", "Wayne Enterprises"}
-    assert jobs_svc.list_jobs(idx, tab="active", closed=closed(data))["total"] == 0     # old key -> recommended
+    assert jobs_svc.list_jobs(idx, tab="active", closed=closed(data))["total"] == 1     # old key -> recommended
     assert jobs_svc.list_jobs(idx, tab="review", closed=closed(data))["total"] == 2     # old key -> inprogress
     rows = {j["company"]: j for j in jobs_svc.list_jobs(idx)["items"]}
     assert rows["Umbrella Labs"]["next_action"] == "Review and submit"

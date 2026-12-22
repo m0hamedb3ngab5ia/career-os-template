@@ -26,8 +26,9 @@ from careeros import untrusted
 from careeros.config import ConfigError
 from careeros.store import _is_finder_copy
 
-SCHEMA_VERSION = 8   # 2: action_items.due, due_reason; 3: candidates; 4: candidates.error; 5: action_items.detail;
-#                      6: jobs.selected, jobs.injection; 7: jobs.prescore (REQ-133); 8: jobs.posted_at
+SCHEMA_VERSION = 10   # 2: action_items.due, due_reason; 3: candidates; 4: candidates.error; 5: action_items.detail;
+#                      6: jobs.selected, jobs.injection; 7: jobs.prescore (REQ-133); 8: jobs.posted_at; 9: jobs.selected gone;
+#                      10: candidates.posting.early_career
 
 _SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
@@ -35,7 +36,7 @@ CREATE TABLE jobs (
     job_id TEXT PRIMARY KEY, company TEXT, title TEXT, location TEXT, ats TEXT, url TEXT, apply_url TEXT,
     category TEXT, fit INTEGER, tier TEXT, status TEXT, safety TEXT, qa_passed INTEGER, qa_score REAL,
     found_at TEXT, applied_at TEXT, updated_at TEXT, closes_at TEXT, pruned INTEGER, sig TEXT,
-    selected INTEGER, injection TEXT, prescore INTEGER, posted_at TEXT);
+    injection TEXT, prescore INTEGER, posted_at TEXT);
 CREATE INDEX jobs_status ON jobs(status);
 CREATE TABLE candidates (
     job_id TEXT PRIMARY KEY, status TEXT, score TEXT, has_score INTEGER, prepared_ok INTEGER, posting TEXT,
@@ -216,6 +217,7 @@ class Index:
         self.con = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self.con.row_factory = sqlite3.Row
         self.con.execute("PRAGMA journal_mode=WAL")
+        self.con.create_function("pay_factor", 1, self._pay_factor)
         self._ensure_schema()
 
     @staticmethod
@@ -227,6 +229,12 @@ class Index:
             path.with_name(path.name + suffix).unlink(missing_ok=True)
 
     # --- schema --------------------------------------------------------------------------------------------
+
+    def _pay_factor(self, posting: str | None) -> float:
+        """SQL `pay_factor(candidates.posting)`: read at query time, so a config change needs no reindex."""
+        from careeros import pay
+
+        return pay.factor(self.settings, json.loads(posting or "{}"))
 
     def _ensure_schema(self) -> bool:
         """Create the tables; drop and recreate them when the schema version differs. True = (re)created."""
@@ -385,13 +393,13 @@ class Index:
         injection = ("; ".join(map(str, reasons)) or "suspected") if untrusted.blocked(flags) else None
         self._delete_job(jid)
         self.con.execute(
-            "INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (jid, posting.get("company"), posting.get("title"), posting.get("location"), posting.get("ats"),
              posting.get("url"), posting.get("apply_url"), score.get("category"),
              fit if isinstance(fit, int) and not isinstance(fit, bool) else None, score.get("tier"),
              status.get("status") or "found", safety.get("verdict"), qa_passed, qa_score, found_at, applied_at,
              status.get("updated_at"), posting.get("closes_at"), int(bool(posting.get("pruned"))), sig,
-             int(bool(flags.get("selected", True))), injection, self._prescore(posting),
+             injection, self._prescore(posting),
              (posting.get("first_published") or posting.get("posted_at") or "")[:10] or None))
         self.con.execute("INSERT INTO candidates VALUES (?,?,?,?,?,?,?)",
                          (jid, status.get("status") or "found", json.dumps(candidate_score(score)),
@@ -532,11 +540,12 @@ def candidate_score(score: dict[str, Any]) -> dict[str, Any]:
 
 
 def candidate_posting(posting: dict[str, Any]) -> dict[str, Any]:
-    """posting.json without the description text and most of `raw`, with the deadline already worked out
-    (company_policy.posting_closes_at also reads the description), so ranking needs no job folder."""
+    """posting.json without the description text and most of `raw`, with the deadline and the early-career flag
+    already worked out (both also read the description), so ranking needs no job folder."""
     if not posting:
         return {}
     from careeros.company_policy import posting_closes_at
+    from careeros.hard_filters import is_early_career
     from careeros.models import Posting
 
     out = {k: v for k, v in posting.items() if k not in ("description_text", "description_html", "raw")}
@@ -547,6 +556,7 @@ def candidate_posting(posting: dict[str, Any]) -> dict[str, Any]:
     except ValueError:  # invalid posting: ranking raises on it too (same as select_candidates on disk)
         return posting
     out["closes_at"] = closes.isoformat() if closes else None
+    out["early_career"] = is_early_career(str(posting.get("title") or ""), str(posting.get("description_text") or ""))
     return out
 
 

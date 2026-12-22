@@ -1,4 +1,4 @@
-// All dates, times and numbers go through Intl (docs/UI.md build checklist). Default locale: the browser's,
+// All dates, times and numbers go through Intl (docs/_archive/UI.md build checklist). Default locale: the browser's,
 // unless setAppLocale() picked one (tests pin en-US in src/test/setup.ts so output never depends on the machine).
 
 let appLocale: string | undefined;

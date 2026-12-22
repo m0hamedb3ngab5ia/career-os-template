@@ -6,8 +6,8 @@ with `careeros run cap --check`; any future apply path must call `cap_status` be
 
 Auto-submit (`pipeline.yaml: runs.auto_submit`): `auto_submit_decision` is the pure rule `careeros run apply`
 applies per attempt and hands to apply-job as CAREEROS_AUTO_SUBMIT (0 = assisted: fill, upload and stage the form,
-never click submit). Tier A is never auto-submitted, whatever the config says (runs stage it for review), and a
-safety verdict other than pass always means manual.
+never click submit). Tier A follows the config like any tier (`tier_a` in `manual` keeps it manual); a safety
+verdict other than pass always means manual.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from careeros.config import ConfigError
 DEFAULT_MAX_PER_DAY = 15
 DEFAULT_RETRY = {"max_attempts": 2, "action_item": True}
 AUTO_SUBMIT_KEYS = ("enabled", "allow", "manual")
-DEFAULT_AUTO_SUBMIT = {"enabled": False, "allow": ["tier_c", "tier_b"], "manual": ["tier_a", "fit_gte_85"]}
+DEFAULT_AUTO_SUBMIT = {"enabled": False, "allow": ["tier_c", "tier_b"], "manual": ["fit_gte_85"]}
 _TOKEN_RE = re.compile(r"^(tier_[abc]|fit_(gte|lt)_\d{1,3}|dream|category_[a-z0-9_]+)$")
 
 
@@ -197,7 +197,7 @@ def _matches(token: str, job: dict[str, Any]) -> bool:
 
 
 def is_tier_a(tier: Any) -> bool:
-    """Tier A = the dream/manual tier: never auto-submitted; runs stage it for review, the candidate submits."""
+    """Tier A = the dream tier (sorting/priority only; submit follows `runs.auto_submit` like any tier)."""
     return str(tier or "").upper() == "A"
 
 
@@ -205,8 +205,6 @@ def auto_submit_decision(job: dict[str, Any], policy: AutoSubmitPolicy) -> tuple
     """(may auto-submit, reason). `job`: tier, fit, dream, category, safety_pass. Manual rules win over allow."""
     if not policy.enabled:
         return False, "auto_submit disabled"
-    if is_tier_a(job.get("tier")):
-        return False, "manual: tier_a (never auto-submitted)"
     if not job.get("safety_pass"):
         return False, "safety verdict is not pass"
     for t in policy.manual:

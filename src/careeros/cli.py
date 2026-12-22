@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from collections import Counter
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
+from careeros import pay
 from careeros.bootstrap import EDIT_HINTS, InitError, copy_examples, link_private
 from careeros.config import ConfigError, Settings, SetupError, find_repo_root, get_settings
 from careeros.models import ACTION_NEEDS, ACTION_TYPES, CHANNELS, STATUSES, TrackerRow
@@ -238,18 +240,26 @@ def cmd_jobs_list(args: argparse.Namespace) -> int:
         from careeros.company_policy import Policy, load_records, order_jobs
 
         jobs = order_jobs(jobs, records=load_records(s, store=store), policy=Policy.from_settings(s))
+    money: dict[str, str] = {}
+    if pay.enabled(s):  # rank by pay: default order is fit x pay; `--order urgent` keeps deadlines first
+        posts = {j["job_id"]: store._read(j["job_id"], "posting.json") or {} for j in jobs}
+        money = {jid: pay.label(s, p) for jid, p in posts.items()}
+        if getattr(args, "order", None) != "urgent":
+            jobs = sorted(jobs, key=lambda j: (-pay.priority(s, posts[j["job_id"]], j["fit"]), j["job_id"]))
     if args.json:
-        print(json.dumps(jobs, indent=2))
+        print(json.dumps([{**j, "pay": money[j["job_id"]]} if money else j for j in jobs], indent=2))
         return 0
     if not jobs:
         print("no jobs" + (f" with status={','.join(args.status)}" if args.status else ""))
         return 0
-    print(f"{'id':<12} {'status':<13} {'fit':>3} {'company':<20} {'title':<45} location")
+    head = f" {'pay':<13}" if money else ""
+    print(f"{'id':<12} {'status':<13} {'fit':>3}{head} {'company':<20} {'title':<45} location")
     for j in jobs:
         fit = "" if j["fit"] is None else str(j["fit"])
         urgent = f"  URGENT closes {j['closes_at']}" if j.get("urgent") and j.get("closes_at") else (
             "  URGENT" if j.get("urgent") else "")
-        print(f"{j['job_id']:<12} {j['status']:<13} {fit:>3} {j['company'][:20]:<20} {j['title'][:45]:<45} "
+        cell = f" {money[j['job_id']]:<13}" if money else ""
+        print(f"{j['job_id']:<12} {j['status']:<13} {fit:>3}{cell} {j['company'][:20]:<20} {j['title'][:45]:<45} "
               f"{j['location'][:30]}{urgent}")
     print(f"\n{len(jobs)} jobs")
     return 0
@@ -325,17 +335,23 @@ def cmd_job_show(args: argparse.Namespace) -> int:
 
 
 def _add_action(s: Settings, what: str, type: str, job_id: str = "", company: str = "", role: str = "",
-                link: str = "", priority: str = "M", needs: str = "anytime", dedupe: bool = False) -> str:
+                link: str = "", priority: str = "M", needs: str = "anytime", dedupe: bool = False,
+                due: str | None = None, due_reason: str | None = None) -> str:
     from careeros.tracker import add_action
 
     return add_action(s, what, type, job_id=job_id, company=company, role=role, link=link, priority=priority,
-                      needs=needs, dedupe=dedupe)
+                      needs=needs, dedupe=dedupe, due=due, due_reason=due_reason)
 
 
 def cmd_action_add(args: argparse.Namespace) -> int:
+    if "assessment" in args.what.lower() and not args.due:
+        # assessment links expire (often 48-72h); an undated item never shows as urgent
+        print("assessment action items need --due YYYY-MM-DD: the deadline from the email, its portal page "
+              "or the link expiry; if truly none is found, email date + 2 days", file=sys.stderr)
+        return 2
     print(_add_action(_settings(args), args.what, args.type, job_id=args.job or "", company=args.company or "",
                       role=args.role or "", link=args.link or "", priority=args.priority, needs=args.needs,
-                      dedupe=getattr(args, "dedupe", False)))
+                      dedupe=getattr(args, "dedupe", False), due=args.due, due_reason=args.due_reason))
     return 0
 
 
@@ -432,24 +448,9 @@ def cmd_company_find_board(args: argparse.Namespace) -> int:
 def cmd_company_requeue(args: argparse.Namespace) -> int:
     """Jobs skipped as `company_cap` / `cooldown` whose gate is open now -> status `scored` (re-run
     /prepare-job on them). Other skips, and deferred jobs whose posting retention pruned, are never touched."""
-    from careeros.company_policy import DEFERRED_REASONS, gate
+    from careeros.company_policy import requeue
 
-    s = _settings(args)
-    policy, records = _policy_inputs(s)
-    want = policy.company_key(args.company) if args.company else None
-    requeued, waiting = [], []
-    for r in records:
-        if r.status != "skipped" or r.skip_reason not in DEFERRED_REASONS or r.pruned:
-            continue  # a pruned posting is only a preview: prepare-job would refuse it
-        if want is not None and policy.company_key(r.company) != want:
-            continue
-        g = gate(r.job_id, records=records, policy=policy)
-        item = {"job_id": r.job_id, "company": r.company, "title": r.title, "was": r.skip_reason,
-                "reason": g["reason"], "urgent": g["urgent"], "closes_at": g["closes_at"], "until": g["until"]}
-        (requeued if g["allowed"] else waiting).append(item)
-    if not args.dry_run:
-        for it in requeued:
-            _set_status_both(s, it["job_id"], "scored", f"requeued: {it['was']} cleared")
+    requeued, waiting = requeue(_settings(args), company=args.company, dry_run=args.dry_run)
     if args.json:
         print(json.dumps({"requeued": requeued, "still_deferred": waiting, "dry_run": args.dry_run}, indent=2))
         return 0
@@ -570,7 +571,7 @@ def cmd_safety_fields(args: argparse.Namespace) -> int:
 
 def cmd_apply_fill(args: argparse.Namespace) -> int:
     """Stage data/jobs/<id>/fill_plan.json in the browser (Playwright); never submits."""
-    from careeros.apply import gh_fill
+    from careeros.apply import browser, gh_fill
 
     s = _settings(args)
     if (nr := _ready_guard(s)) is not None:
@@ -599,7 +600,7 @@ def cmd_apply_fill(args: argparse.Namespace) -> int:
     if problems := gh_fill.plan_problems(plan):
         print(f"job {args.job_id}: refusing to fill: " + "; ".join(problems), file=sys.stderr)
         return done(SAFETY_HARD_EXIT if plan.get("blocked") else 2, problems=problems)
-    profile_dir = s.paths.get("browser_profile") or Path.home() / ".careeros" / "chrome-apply"
+    profile_dir = browser.profile_dir(s)
     try:
         summary = gh_fill.run(plan, store.job_dir(args.job_id), cdp=args.cdp or s.paths.get("apply_cdp"), profile_dir=profile_dir, url=args.url)
     except gh_fill.MissingPlaywright as e:
@@ -611,6 +612,182 @@ def cmd_apply_fill(args: argparse.Namespace) -> int:
     summary["consent_left"] = [f["label"] for f in gh_fill.consent_fields(plan)]
     print(json.dumps(summary, indent=2))
     return done(1 if summary["failed"] else 0, summary)
+
+
+def cmd_apply_submit(args: argparse.Namespace) -> int:
+    """The user's explicit per-job Submit: every gate (apply.submit.preflight), the verbatim words recorded on the
+    ApplySession (`approve_submit`), then one click on the staged tab and the outcome (applied / bot hand-off /
+    needs_review). Exit 0 applied, 2 refused (nothing clicked), 3/4 safety block/skip, 1 clicked but unconfirmed."""
+    s = _settings(args)
+    if (nr := _ready_guard(s)) is not None:
+        return nr
+    store = Store(s)
+    jid = args.job_id
+    if not store.exists(jid):
+        print(f"job {jid} not found", file=sys.stderr)
+        return 1
+    from careeros.runs import locks
+    from careeros.runs.store import RunStore
+
+    lock_path = RunStore(s).job_lock_path(jid)
+    try:  # held for the whole preflight -> click -> session write: two runs can never both click
+        lk = locks.acquire(lock_path, owner="apply-submit", ttl_seconds=600, token=_lock_token(args))
+    except locks.LockBusy as e:
+        print(f"job {jid}: refusing to submit: locked by {e.holder.get('owner')} until {e.holder.get('expires_at')}",
+              file=sys.stderr)
+        return 2
+    try:
+        return _apply_submit_locked(s, store, args)
+    finally:
+        if not lk.reentrant:
+            locks.release(lock_path, lk.token)
+
+
+def _apply_submit_locked(s: Settings, store: Store, args: argparse.Namespace) -> int:
+    from careeros.apply import browser, gh_fill, submit
+    from careeros.apply.session import ApplySession, bot_text_type
+
+    jid, words = args.job_id, (args.approved or "").strip()
+    auto = bool(getattr(args, "auto", False))
+    jd = store.job_dir(jid)
+    try:
+        override = Tracker(settings=s).read_overrides().get(jid)
+    except Exception:  # noqa: BLE001 - no tracker yet: score.json's tier decides
+        override = None
+    tier = override if str(override or "").upper() in ("A", "B", "C") else (store._read(jid, "score.json") or {}).get("tier")
+    p = store.load_posting(jid)
+    sess: ApplySession | None = None
+    try:
+        if auto:
+            ok, why = submit.auto_verdict(store, s, jid, tier)
+            if not ok:
+                raise submit.Refused(why)
+            words = why
+        rec = submit.preflight(store, jid, words, args.cdp or browser.cdp_url(s), override=tier)
+        sess = ApplySession.load(jd) or ApplySession.start(jid, p.ats, apply_url=p.apply_url or p.url, tier=tier)
+        sess.tier = tier
+        if auto:
+            fs = json.loads((jd / "fill_summary.json").read_text(encoding="utf-8"))
+            left = [str(x.get("label") if isinstance(x, dict) else x) for x in fs.get("skipped") or []]
+            if left and (missing := sess.check_complete([{"label": lb, "value": ""} for lb in left],
+                                                        s.paths["standard_answers"], company=p.company)):
+                raise submit.Refused(f"fill skipped fields with a stored answer: {', '.join(missing)[:200]}; "
+                                     "fill them in the open tab first")
+            sess.auto_submit = True
+            sess.step("auto_submit", ok=True, note=words)
+        else:
+            sess.approve_submit(words)
+        with submit.staged_page(args.cdp or rec.get("cdp") or browser.cdp_url(s), rec["tab_id"]) as page:
+            if page is None:
+                raise submit.Refused(f"not staged: the apply-browser tab is gone; run `careeros apply fill {jid}`")
+            kind, text = submit.click_once(sess, jd, page)
+    except (submit.Refused, RuntimeError, ValueError) as e:  # every path here is before the click
+        if sess is not None:
+            sess.step("submit_refused", ok=False, note=str(e)[:200])
+            sess.save(jd)
+        print(f"job {jid}: refusing to submit: {getattr(e, 'reason', e)}", file=sys.stderr)
+        return getattr(e, "code", 2)
+    except gh_fill.MissingPlaywright as e:
+        print(e, file=sys.stderr)
+        return 2
+    link, short = p.apply_url or p.url, submit.excerpt(text)
+    if kind == "confirmed":
+        sess.finish("submitted", reason=words if auto else f"approved: {words}", confirmation_text=short)
+        sess.save(jd)
+        _set_status_both(s, jid, "applied", (words if auto else f"approved: {words}")[:200])  # also freezes the docs
+        closed = browser.close(jd, rec.get("cdp") or args.cdp or browser.cdp_url(s))
+        print(f"{jid}: submitted once, confirmation seen; status -> applied" + ("; tab closed" if closed else ""))
+        return 0
+    if kind == "verification":
+        what = ("Enter the security code Greenhouse emailed you in the apply-browser tab at the laptop; "
+                "do not rerun apply submit")
+        sess.finish("blocked", reason="verification_code", action_item={"type": "review", "what": what})
+        sess.save(jd)
+        print(_add_action(s, what, "review", job_id=jid, link=link, priority="H", needs="laptop"))
+        _set_status_both(s, jid, "needs_review", "verification_code")
+        print(f"{jid}: {what}", file=sys.stderr)
+        return 1
+    if kind == "bot":
+        typ = bot_text_type(text) or "captcha_visible"
+        what = (f"{typ} at {p.company} ({p.ats}) after Submit. Open the apply-browser tab, complete the check and "
+                "submit there; do not rerun apply submit.")
+        sess.finish("blocked", reason=f"bot_detection:{typ}", action_item={"type": "bot_detection", "what": what})
+        sess.save(jd)
+        print(_add_action(s, what, "bot_detection", job_id=jid, link=link, priority="H", needs="laptop"))
+        _set_status_both(s, jid, "needs_review", f"bot_detection:{typ}")
+        print(f"{jid}: bot check after the one click: {what}", file=sys.stderr)
+        return 1
+    what = f"Check whether the application went through before resubmitting; page after Submit: {short}"
+    sess.finish("needs_review", reason=f"no confirmation detected: {short}", action_item={"type": "review", "what": what})
+    sess.save(jd)
+    print(_add_action(s, what, "review", job_id=jid, link=link, priority="H", needs="laptop"))
+    _set_status_both(s, jid, "needs_review", "no confirmation detected after Submit")
+    print(f"{jid}: clicked once, no confirmation seen; check the tab by hand (no second click)", file=sys.stderr)
+    return 1
+
+
+def cmd_rejection_add(args: argparse.Namespace) -> int:
+    from careeros import rejections
+
+    try:
+        rec = rejections.record(Store(_settings(args)), args.job_id, cls=args.cls, evidence=args.evidence,
+                                lesson=args.lesson)
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    print(f"{args.job_id}: {rec['cls']}, {rec['days_to_reject']} day(s) after applying, stage {rec['stage']}")
+    return 0
+
+
+def cmd_rejection_report(args: argparse.Namespace) -> int:
+    from careeros import rejections
+
+    rep = rejections.report(Store(_settings(args)))
+    if args.json:
+        print(json.dumps(rep, indent=2, default=str))
+        return 0
+    print(f"{rep['total']} rejection(s); by class {rep['by_class'] or '{}'}")
+    if rep["fast"]:
+        print(f"fast (<= {rejections.FAST_DAYS} days, check answers/résumé): {', '.join(rep['fast'])}")
+    if rep["repeat_companies"]:
+        print("repeat companies: " + ", ".join(f"{c} x{n}" for c, n in rep["repeat_companies"].items()))
+    for le in rep["lessons"]:
+        print(f"lesson {le['job_id']} ({le['company']}): {le['lesson']}")
+    if rep["unreviewed"]:
+        print(f"unreviewed ({len(rep['unreviewed'])}): {', '.join(rep['unreviewed'])}")
+    return 0
+
+
+def cmd_apply_interstitial(args: argparse.Namespace) -> int:
+    """Is this page an agreement interstitial (policy/attestation + Agree, no submit)? Exit 0 = click the printed
+    button (the runner allowed auto-submit: CAREEROS_AUTO_SUBMIT=1), 3 = stop and hand off, 1 = not one."""
+    from careeros.apply.interstitial import agreement_action
+
+    text = Path(args.text_file).read_text(encoding="utf-8", errors="replace")
+    got = agreement_action(text, args.button or [], auto_submit=os.environ.get("CAREEROS_AUTO_SUBMIT") == "1")
+    if got is None:
+        print(json.dumps({"action": "none"}))
+        return 1
+    action, detail = got
+    print(json.dumps({"action": action, "button": detail} if action == "click" else {"action": action, "reason": detail}))
+    return 0 if action == "click" else SAFETY_HARD_EXIT
+
+
+def cmd_apply_tidy(args: argparse.Namespace) -> int:
+    """After applying: confirm jobs whose apply tab now shows the confirmation page, close tabs of finished jobs,
+    list clicked-but-unconfirmed jobs (exit 1 when any: run the inbox check for them). Never clicks."""
+    from careeros.apply import browser, submit
+
+    s = _settings(args)
+    res = submit.tidy(Store(s), args.cdp or browser.cdp_url(s),
+                      set_status=lambda jid, st, note: _set_status_both(s, jid, st, note), settings=s)
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(f"confirmed {len(res['confirmed'])}, closed {len(res['closed'])} tab(s)")
+        for jid in res["unconfirmed"]:
+            print(f"unconfirmed: {jid} (submit clicked, no confirmation seen; check the inbox, never click again)")
+    return 1 if res["unconfirmed"] else 0
 
 
 def cmd_apply_approve_draft(args: argparse.Namespace) -> int:
@@ -844,18 +1021,6 @@ def cmd_job_clear_injection(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_job_select(args: argparse.Namespace) -> int:
-    """Tick (`select`) or untick (`unselect`) jobs for prepare/apply runs (REQ-104)."""
-    store = Store(_settings(args))
-    missing = [j for j in args.job_ids if not store.exists(j)]
-    if missing:
-        print(f"job(s) not found: {', '.join(missing)}; nothing changed", file=sys.stderr)
-        return 1
-    store.set_selected(args.job_ids, args.selected)
-    print(f"{'selected' if args.selected else 'unselected'}: {', '.join(args.job_ids)}")
-    return 0
-
-
 def cmd_job_lock(args: argparse.Namespace) -> int:
     """Take the per-job lock (exit 6 if someone else holds it). The token from CAREEROS_LOCK_TOKEN (set by
     `careeros run` for the skill it calls) re-enters the runner's lock: `reentrant: true`, nothing changes."""
@@ -1003,7 +1168,9 @@ def cmd_job_freeze(args: argparse.Namespace) -> int:
 
 def cmd_action_list(args: argparse.Namespace) -> int:
     tr = Tracker(settings=_settings(args))
-    items = tr.list_action_items(open_only=not args.all)
+    items = [i for i in tr.list_action_items(open_only=not args.all)
+             if (not getattr(args, "type", None) or i.get("Type") == args.type)
+             and (not getattr(args, "job", None) or str(i.get("JobID") or "") == args.job)]
     if not items:
         print("no open action items")
         return 0
@@ -1031,6 +1198,20 @@ def cmd_action_done(args: argparse.Namespace) -> int:
         return 0
     print("done" if ok else f"action item {args.id} not found")
     return 0 if ok else 1
+
+
+def cmd_action_prune(args: argparse.Namespace) -> int:
+    from careeros.action_prune import prune_actions
+
+    res = prune_actions(_settings(args), dry_run=args.dry_run)
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0
+    verb = "would close" if args.dry_run else "closed"
+    print(f"{verb} {res['closed']} stale action item(s)" + (": " + ", ".join(f"{k} {v}" for k, v in res["by_rule"].items()) if res["closed"] else ""))
+    for t, n in res["by_type"].items():
+        print(f"  {t}: {n}")
+    return 0
 
 
 def cmd_learn_answer(args: argparse.Namespace) -> int:
@@ -1081,6 +1262,27 @@ def cmd_learn_list(args: argparse.Namespace) -> int:
 
 
 # --- résumé store (TASK-007) -------------------------------------------------------------------------------------
+def cmd_resume_questions(args: argparse.Namespace) -> int:
+    from careeros.runs.skip_insights import load_scores, unlock_questions
+    from careeros.skill_evidence import credit
+
+    s = _settings(args)
+    m = s.pipeline.get("match") or {}
+    min_fit = float((s.targets.get("thresholds") or {}).get("min_fit_to_prepare", 70))
+    qs = unlock_questions(load_scores(s.paths["jobs_dir"]), min_fit,
+                          lambda sk: credit(sk, s.profile, m.get("synonyms") or {}, m.get("implies") or {}), top=args.top)
+    if args.json:
+        print(json.dumps({"questions": qs}, indent=2, ensure_ascii=False))
+        return 0
+    if not qs:
+        print("no open questions: every must-have of prepared and near-miss jobs is in your profile")
+        return 0
+    print("Questions only you can answer. A yes needs a true bullet in profile/master.yaml; nothing is claimed for you.")
+    for i, q in enumerate(qs, 1):
+        print(f"{i}. {q['question']}")
+    return 0
+
+
 def cmd_resume_list(args: argparse.Namespace) -> int:
     from careeros.resumes import list_resumes
 
@@ -1568,7 +1770,7 @@ NETWORK_OPEN = ["scored", "queued", "prepared", "needs_review"]
 
 
 def cmd_network_import(args: argparse.Namespace) -> int:
-    from careeros.network import find_export, import_csv, network_path
+    from careeros.network import find_export, import_csv, load_network, network_path
 
     s = _settings(args)
     src = Path(args.csv).expanduser() if args.csv else find_export(Path.home() / "Downloads")
@@ -1580,7 +1782,33 @@ def cmd_network_import(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as e:
         print(f"network import: {e}", file=sys.stderr)
         return 1
-    print(f"imported {n} connections (with a company) -> {network_path(s)}")
+    with_co = sum(bool(c["company"]) for c in load_network(s))
+    print(f"imported {n} connections ({with_co} with a company) -> {network_path(s)}")
+    if not with_co:
+        print("WARNING: LinkedIn export has no companies; matching uses search links", file=sys.stderr)
+    return 0
+
+
+def cmd_referral(args: argparse.Namespace) -> int:
+    """Referral asks for dream-list jobs (`careeros/referral_first.py`)."""
+    from careeros import referral_first as rf
+
+    s = _settings(args)
+    store = Store(s)
+    if args.referral_cmd == "list":
+        rows = [(jid, rf.load(s, jid)) for jid in store.iter_job_ids()]
+        rows = [(jid, st) for jid, st in rows if st]
+        for jid, st in rows:
+            p = store.load_posting(jid)
+            who = ", ".join(x["name"] for x in st.get("path") or []) or "-"
+            print(f"{jid:<12} {st['state']:<9} "
+                  f"{(p.company if p else '')[:20]:<20} {(p.title if p else '')[:40]:<40} {who}")
+        print(f"\n{len(rows)} referral asks")
+        return 0
+    if not store.load_posting(args.job_id):
+        print(f"referral: no job {args.job_id}", file=sys.stderr)
+        return 1
+    print(rf.mark_referred(s, args.job_id, note=args.note or ""))
     return 0
 
 
@@ -1681,7 +1909,9 @@ def cmd_outreach_email_result(args: argparse.Namespace) -> int:
     inactive = bool(args.bounced and "5.2.1" in args.bounced)
     record_email_result(f, addr, name, ok=args.delivered or inactive)
     if args.bounced:
-        d.setdefault("bounced", []).append({"to": addr, "date": date.today().isoformat(), "error": args.bounced})
+        # one record per bounce, read by the retro (rate, by pattern) and by bounce recovery (next address/contact)
+        d.setdefault("bounced", []).append({"to": addr, "date": date.today().isoformat(), "error": args.bounced,
+                                            "pattern": pattern_of(addr, name)})
         d.update(sent=False, gmail_draft_url=None)
         dom = addr.partition("@")[2]
         lp = learned_pattern(f, dom) or {}
@@ -1780,10 +2010,17 @@ def cmd_outreach_panel(args: argparse.Namespace) -> int:
                 continue
             if ctx and osend.mail_link(d) and not d.get("gmail_draft_url"):  # unheld and QA-passed only
                 try:
-                    d["gmail_draft_url"] = osend.gmail_draft(ctx[0], ctx[1], d, _job_resume(store.job_dir(jid)), ctx[2])
-                except (osend.SendError, imaplib.IMAP4.error, OSError) as e:
-                    print(f"outreach panel: Gmail draft for {d.get('contact')} failed: {e}", file=sys.stderr)
-                    return 1
+                    _hunter_check(s, store, jid, d)
+                except osend.SendError as e:  # switched or held: no Gmail draft to a dead address; row still shown
+                    print(f"outreach panel: {e}", file=sys.stderr)
+                else:
+                    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")  # keep paid check
+                    try:
+                        d["gmail_draft_url"] = osend.gmail_draft(ctx[0], ctx[1], d, _job_resume(store.job_dir(jid)),
+                                                                 ctx[2])
+                    except (osend.SendError, imaplib.IMAP4.error, OSError) as e:
+                        print(f"outreach panel: Gmail draft for {d.get('contact')} failed: {e}", file=sys.stderr)
+                        return 1
                 # saved per draft, so a later failure never loses a link (a rerun would duplicate the Gmail draft)
                 path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
             n = len(rows) + 1
@@ -1837,6 +2074,50 @@ def _outreach_followup(args: argparse.Namespace, s: Any, store: Store, path: Pat
     return 0
 
 
+def _hunter_check(s: Settings, store: Store, jid: str, d: dict) -> None:
+    """The one address gate for outreach (send, Gmail draft, `outreach qa`): outreach_send.require_verified. Trusted
+    sources come from contacts.json (public page, Hunter/Apollo hit) and `data/email_patterns.json` (a pattern that
+    delivered at this domain); otherwise one Hunter check on `to` only. Results teach email_patterns.json like a
+    delivery or bounce. Raises SendError (draft held, LinkedIn fallback) when the address is not verified."""
+    from careeros import outreach_send as osend
+    from careeros.credentials import get_credential
+    from careeros.email_guess import hunter_verify, learned_pattern, pattern_of, record_email_result
+
+    try:
+        key = get_credential(s, "hunter").get("password")
+    except (KeyError, RuntimeError, ValueError):
+        key = None
+    try:
+        root = json.loads((store.job_dir(jid) / "contacts.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        root = None
+    contacts = root.get("contacts") if isinstance(root, dict) else None
+    name, to = str(d.get("contact") or ""), str(d.get("to") or "")
+    mine = next((c for c in contacts if isinstance(c, dict) and str(c.get("name") or "").lower() == name.lower()),
+                {}) if isinstance(contacts, list) else {}
+    real = bool(to) and str(mine.get("email") or "").lower() == to.lower() and (
+        mine.get("email_confidence") == "verified" or bool(mine.get("email_source")))
+    trusted = real or d.get("to_confidence") == "verified"
+    f = store.jobs_dir.parent / "email_patterns.json"
+    learned = learned_pattern(f, to.partition("@")[2]) or {}
+    seen: dict[str, str | None] = {}
+
+    def verify(addr: str) -> str | None:
+        seen[addr] = hunter_verify(key, addr) if key else None
+        return seen[addr]
+
+    try:
+        osend.require_verified(d, verify, trusted=trusted, pattern=pattern_of(to, name) if to else None,
+                               learned_works=learned.get("works"))
+    finally:
+        for addr, st in seen.items():
+            if st in ("valid", "invalid"):
+                record_email_result(f, addr, name, ok=st == "valid")
+        if seen:
+            store.append_log(jid, f"hunter verify {len(seen)} x 0.5cr: " +
+                             ", ".join(f"{a} {st}" for a, st in seen.items()), component="outreach")
+
+
 def cmd_outreach_send(args: argparse.Namespace) -> int:
     """Send one approved draft now from the candidate's Gmail (résumé attached). Needs --yes; prints the warning."""
     import json
@@ -1856,13 +2137,20 @@ def cmd_outreach_send(args: argparse.Namespace) -> int:
         return 1
     if getattr(args, "followup", None):
         return _outreach_followup(args, s, store, path, data, hit[0])
-    if hit[0].get("hold"):
+    if hit[0].get("hold") and hit[0].get("hold_kind") != osend.HOLD_KIND:  # our own hold is re-judged below
         print(f"outreach send: {args.contact} is held ({hit[0].get('hold_reason') or 'unverified'}); fix the draft first",
               file=sys.stderr)
         return 1
     if not args.yes:
         print(osend.WARNING + " Re-run with --yes to send.", file=sys.stderr)
         return 1
+    try:
+        _hunter_check(s, store, args.job_id, hit[0])
+    except osend.SendError as e:  # address switched or draft held: saved so the candidate sees why
+        print(f"outreach send: {e}", file=sys.stderr)
+        return 1
+    finally:  # a paid check is kept even if Gmail fails below
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     try:
         frm, pw, name = _outreach_ctx(s)
         osend.send_now(frm, pw, hit[0], _job_resume(store.job_dir(args.job_id)), name, yes=True)
@@ -1898,6 +2186,15 @@ def cmd_outreach_qa(args: argparse.Namespace) -> int:
                              int(ocfg.get("after_apply_max_words") or ho.MAX_WORDS),
                              [str(x) for x in (ocfg.get("email_required_lines") or [])],
                              [str(x) for x in (ocfg.get("linkedin_banned_phrases") or [])])
+    from careeros import outreach_send as osend
+    for d in data.get("drafts") or []:  # every send link needs `ready`: an unverified address never gets one
+        if isinstance(d, dict) and d.get("qa_pass") and not d.get("sent") and d.get("to") and (
+                not d.get("hold") or d.get("hold_kind") == osend.HOLD_KIND):
+            try:
+                _hunter_check(s, Store(s), args.job_id, d)
+            except osend.SendError as e:
+                probs.append(str(e))
+            d["ready"] = ho.draft_ready(d)
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     for d in data.get("drafts") or []:
         if isinstance(d, dict):
@@ -1951,6 +2248,14 @@ def cmd_telemetry(args: argparse.Namespace) -> int:
         raised = telemetry.maybe_analyze(s, today, force=True)
         print("\n".join(raised) if raised else "no recurring fill bottleneck to raise")
         return 0
+    if args.telemetry_cmd == "retro":
+        from careeros import retro
+
+        if args.write:
+            print(f"retro: {retro.maybe_retro(s, datetime.now(), force=True)} -> {retro.out_dir(s)}")
+        else:
+            print(retro.render(retro.compute(s, today), retro.last(s)), end="")
+        return 0
     subject, body = telemetry.digest(s, today)
     print(subject + "\n\n" + body)
     if args.send:
@@ -1959,7 +2264,8 @@ def cmd_telemetry(args: argparse.Namespace) -> int:
             print("telemetry: set notify.email in config/pipeline.yaml first", file=sys.stderr)
             return 1
         try:
-            notify.smtp_send(c, subject, body, notify.keychain_password(c["email"]))
+            notify.smtp_send(c, *telemetry.digest_email(s, today)[:2], notify.keychain_password(c["email"]),
+                             html=telemetry.digest_email(s, today)[2])
         except (notify.NotifyError, OSError) as e:
             print(f"telemetry: {e}", file=sys.stderr)
             return 1
@@ -2056,8 +2362,6 @@ def _run_kind(args: argparse.Namespace, kind: str) -> int:
     if job_ids and len(job_ids) > 1 and kind != "score":
         print(f"run {kind}: --job takes one job id", file=sys.stderr)
         return 2
-    if kind != "score" and job_ids and not args.dry_run and Store(s).exists(job_ids[0]):
-        Store(s).set_selected(job_ids, True)  # REQ-104: --job ticks it for prepare/apply; REQ-137: never for score
     max_jobs = args.max_jobs if args.max_jobs is not None or not job_ids else len(job_ids)
     try:
         budget = budget_for(cfg, kind, preset=args.preset, max_jobs=max_jobs, max_minutes=args.max_minutes)
@@ -2127,8 +2431,7 @@ def cmd_run_prepare(args: argparse.Namespace) -> int:
 
 
 def cmd_run_apply(args: argparse.Namespace) -> int:
-    """/apply-job one prepared job (--job required; Tier A staged for review, never submitted; the skill itself
-    submits or stages)."""
+    """/apply-job one prepared job (--job required; the skill submits or stages per runs.auto_submit)."""
     return _run_kind(args, "apply")
 
 
@@ -2402,6 +2705,13 @@ def cmd_schedule_status(args: argparse.Namespace) -> int:
               f"{last.get('last_status') or ''}")
     if data["catch_up"]:
         print("missed runs waiting: " + ", ".join(data["catch_up"]["kinds"]) + " -> `careeros run catch-up`")
+    g = data["guard"]
+    for cause, e in g["causes"].items():
+        print(f"BLOCKED: {cause} since {e['since']} -> fix: {e['fix']} (push {e.get('push') or '-'})")
+    wd = g["watchdog"]
+    print(f"apply watchdog: last slot that applied {g['apply_ok_at'] or 'none yet'}"
+          + (f"; ALERT sent {wd['sent_at']} (push {wd['push']})" if wd else f"; alerts after {g['watchdog_hours']}h")
+          + f"; apply slots missed asleep < {g['wake_catch_up_hours']}h run on wake")
     return 0
 
 
@@ -2641,7 +2951,7 @@ def cmd_sync_check_template_push(args: argparse.Namespace) -> int:
 
 
 def cmd_ui(args: argparse.Namespace) -> int:
-    """Local web app over the same files (docs/UI.md). Needs the optional extra: pip install -e ".[ui]"."""
+    """Local web app over the same files (docs/_archive/UI.md). Needs the optional extra: pip install -e ".[ui]"."""
     try:
         import fastapi  # noqa: F401
         import uvicorn  # noqa: F401
@@ -2669,6 +2979,30 @@ def _run_budget_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--trigger", choices=("manual", "schedule", "catch_up"), default="manual", help=argparse.SUPPRESS)
     p.add_argument("--run-id", help=argparse.SUPPRESS)  # the UI names the run it spawns so it can stream it
     p.add_argument("--json", action="store_true")
+
+
+def cmd_freelance(args: argparse.Namespace) -> int:
+    import smtplib
+
+    from careeros import freelance, notify
+
+    s, extra = _settings(args), None
+    try:
+        if args.add:
+            if not (args.url and args.title):
+                print("freelance run: --add needs --url and --title", file=sys.stderr)
+                return 2
+            text = Path(args.add).read_text(encoding="utf-8")
+            extra = [freelance.lead("pasted", args.url, args.title, text, contract=True)]
+        res = freelance.run(s, send=not args.no_send, extra=extra)
+    except (ValueError, OSError, notify.NotifyError, smtplib.SMTPException) as e:
+        print(f"freelance run: {e}", file=sys.stderr)
+        return 1
+    print(f"{res['drafts']} drafts, {res['also']} more, dropped {res['dropped']}, "
+          f"{'emailed' if res['sent'] else 'not emailed'}: {res['file']}")
+    for n in res["notes"]:
+        print(f"note: {n}")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -2781,6 +3115,18 @@ def build_parser() -> argparse.ArgumentParser:
     jst.add_argument("--referral-contact", help="contact id of the referrer, with --channel")
     _lock_args(jst)
     jst.set_defaults(fn=cmd_job_status)
+    rj = sub.add_parser("rejection", help="rejection notes: what, if anything, each rejection teaches")
+    rjs = rj.add_subparsers(dest="rjcmd", required=True)
+    rja = rjs.add_parser("add", help="write rejection.json for a rejected job (inbox-sync calls this)")
+    rja.add_argument("job_id")
+    rja.add_argument("--class", dest="cls", required=True, help="no_signal | filled_or_closed | fit_gap | knockout | "
+                     "after_interview | company_pattern")
+    rja.add_argument("--evidence", required=True, help="the email's own words (or the posting line) behind the class")
+    rja.add_argument("--lesson", help="one line to act on, only when there is one")
+    rja.set_defaults(fn=cmd_rejection_add)
+    rjr = rjs.add_parser("report", help="classes, fast rejections (<=2 days), repeat companies, lessons, unreviewed")
+    rjr.add_argument("--json", action="store_true")
+    rjr.set_defaults(fn=cmd_rejection_report)
     yl = sub.add_parser("yield", help="application yield data")
     yls = yl.add_subparsers(dest="ycmd", required=True)
     yr = yls.add_parser("report", help="per-channel applications, interviews, rate with Wilson 95% interval")
@@ -2800,11 +3146,6 @@ def build_parser() -> argparse.ArgumentParser:
                                                    "possible prompt injection (flags.json)")
     jci.add_argument("job_id")
     jci.set_defaults(fn=cmd_job_clear_injection)
-    for name, sel, hlp in (("select", True, "tick jobs for prepare/apply runs (new postings start unticked)"),
-                           ("unselect", False, "untick jobs: left out of future prepare/apply runs")):
-        jse = jbs.add_parser(name, help=hlp)
-        jse.add_argument("job_ids", nargs="+", metavar="JOB_ID")
-        jse.set_defaults(fn=cmd_job_select, selected=sel)
     jlk = jbs.add_parser("lock", help="take the per-job lock (exit 6 if held): runs and prepare/apply skills use it")
     jlk.add_argument("job_id")
     jlk.add_argument("--owner", default="manual", help="who holds it, e.g. prepare-job")
@@ -2834,11 +3175,15 @@ def build_parser() -> argparse.ArgumentParser:
     aa.add_argument("--link")
     aa.add_argument("--priority", choices=["H", "M", "L"], default="M")
     aa.add_argument("--needs", choices=ACTION_NEEDS, default="anytime", help="what you need on hand: laptop | phone | anytime")
+    aa.add_argument("--due", type=lambda v: date.fromisoformat(v).isoformat(), help="YYYY-MM-DD deadline (digest Deadlines + next-round subject)")
+    aa.add_argument("--due-reason", help="why it is due then, e.g. 'assessment due'")
     aa.add_argument("--dedupe", action="store_true",
                     help="no-op (print existing id) if an open item with the same --job and --type already exists")
     aa.set_defaults(fn=cmd_action_add)
     al = acs.add_parser("list")
     al.add_argument("--all", action="store_true")
+    al.add_argument("--type", choices=ACTION_TYPES, help="only items of this type (digest paste-prompts use it)")
+    al.add_argument("--job", help="only items for this job id")
     al.set_defaults(fn=cmd_action_list)
     ad = acs.add_parser("done")
     ad.add_argument("id")
@@ -2847,6 +3192,10 @@ def build_parser() -> argparse.ArgumentParser:
     ad.add_argument("--scope", choices=("general", "company"), default="general", help="with --answer: where it applies")
     ad.add_argument("--company", help="with --answer: learn for this company only (default: the item's company when --scope company)")
     ad.set_defaults(fn=cmd_action_done)
+    ap = acs.add_parser("prune", help="close open items that no longer apply (job over, duplicates); never deletes")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--json", action="store_true")
+    ap.set_defaults(fn=cmd_action_prune)
 
     lrn = sub.add_parser("learn", help="remember answers and hurdles so the next application asks less")
     lrs = lrn.add_subparsers(dest="learn_cmd", required=True)
@@ -2875,6 +3224,10 @@ def build_parser() -> argparse.ArgumentParser:
     rsl = rss.add_parser("list", help="name, type, latest version, date")
     rsl.add_argument("--json", action="store_true")
     rsl.set_defaults(fn=cmd_resume_list)
+    rsq = rss.add_parser("questions", help="must-haves your profile does not show, ranked by jobs they would unlock (read-only)")
+    rsq.add_argument("--top", type=int, default=10)
+    rsq.add_argument("--json", action="store_true")
+    rsq.set_defaults(fn=cmd_resume_questions)
     rsa = rss.add_parser("add", help="store a PDF/DOCX résumé (<=5 MB) as v1; the first one becomes master")
     rsa.add_argument("file")
     rsa.add_argument("--name")
@@ -2992,6 +3345,26 @@ def build_parser() -> argparse.ArgumentParser:
     apf.add_argument("--lock-token", help="re-enter a job lock you hold (default: $CAREEROS_LOCK_TOKEN)")
     apf.add_argument("--force", action="store_true", help="ignore a held job lock")
     apf.set_defaults(fn=cmd_apply_fill)
+    aps = apls.add_parser("submit", help="the user's explicit per-job Submit: every gate, record their words, click "
+                                         "submit once on the staged tab (exit 0 applied, 1 unconfirmed, 2 refused)")
+    aps.add_argument("job_id")
+    who = aps.add_mutually_exclusive_group(required=True)
+    who.add_argument("--approved", help="the user's verbatim words approving this submit")
+    who.add_argument("--auto", action="store_true", help="no words: allowed only when the tier auto-submits, "
+                     "safety.json auto_submit_allowed is true and no answer needs review (exit 2 otherwise)")
+    aps.add_argument("--cdp", help="apply browser CDP URL (default: application.json's, else paths.apply_cdp)")
+    _lock_args(aps)
+    aps.set_defaults(fn=cmd_apply_submit)
+    api = apls.add_parser("interstitial", help="agreement page (policy/attestation + Agree, no submit)? exit 0 click "
+                                              "the printed button (CAREEROS_AUTO_SUBMIT=1), 3 stop + hand off, 1 not one")
+    api.add_argument("--text-file", required=True, help="the page text (get_page_text), written to a file")
+    api.add_argument("--button", action="append", help="a clickable label on the page (repeat)")
+    api.set_defaults(fn=cmd_apply_interstitial)
+    apt = apls.add_parser("tidy", help="confirm late confirmation pages, close tabs of finished jobs, list "
+                                       "clicked-but-unconfirmed jobs (exit 1 when any); never clicks")
+    apt.add_argument("--cdp", help="apply browser CDP URL (default: paths.apply_cdp)")
+    apt.add_argument("--json", action="store_true")
+    apt.set_defaults(fn=cmd_apply_tidy)
     apa = apls.add_parser("approve-draft", help="record the candidate's approval of an AI draft in fill_plan.json "
                                                 "(only on their explicit yes)")
     apa.add_argument("job_id")
@@ -3048,6 +3421,15 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--json", action="store_true", help="machine-readable plan (and result with --yes)")
     pr.set_defaults(fn=cmd_prune)
 
+    fl = sub.add_parser("freelance", help="contract leads from feeds + your alert emails: scored, drafted, emailed to you")
+    fls = fl.add_subparsers(dest="freelance_cmd", required=True)
+    frn = fls.add_parser("run", help="collect, score, draft and email the digest to yourself; submits nothing")
+    frn.add_argument("--no-send", action="store_true", help="only write data/freelance/digest-*.md (a preview)")
+    frn.add_argument("--add", metavar="FILE", help="also score a posting you pasted into FILE (needs --url, --title)")
+    frn.add_argument("--url")
+    frn.add_argument("--title")
+    fl.set_defaults(fn=cmd_freelance)
+
     nt = sub.add_parser("notify", help="daily email digest to yourself (SMTP app password in the macOS Keychain)")
     nts = nt.add_subparsers(dest="notify_cmd", required=True)
     nsu = nts.add_parser("setup", help="store your app password in the Keychain (asked by `security`, never by us)")
@@ -3063,6 +3445,9 @@ def build_parser() -> argparse.ArgumentParser:
     tdg = tls.add_parser("digest", help="print the developer digest; --send emails it now (tick sends on telemetry.digest)")
     tdg.add_argument("--send", action="store_true")
     tls.add_parser("analyze", help="raise `bottleneck` Action Items for recurring fill problems now (else every sample_size fills)")
+    trt = tls.add_parser("retro", help="whole-process retro: stage times, fill failures, QA, follow-up coverage, replies "
+                                       "by channel, confirmations (tick writes it daily + every telemetry.retro_every apps)")
+    trt.add_argument("--write", action="store_true", help="also save data/telemetry/retro-<date>.txt + trend snapshot")
     tl.set_defaults(fn=cmd_telemetry)
 
     out = sub.add_parser("outreach", help="LinkedIn relationship gate: connected / mutuals -> tailor by hand")
@@ -3135,6 +3520,15 @@ def build_parser() -> argparse.ArgumentParser:
     nwm.add_argument("--json", action="store_true")
     nwm.set_defaults(fn=cmd_network_match)
 
+    rf = sub.add_parser("referral", help="referral asks for dream-list jobs: list them, mark a referral that came through")
+    rfs = rf.add_subparsers(dest="referral_cmd", required=True)
+    rfs.add_parser("list", help="dream jobs with a referral ask, their state and known names").set_defaults(
+        fn=cmd_referral)
+    rfg = rfs.add_parser("got", help="the referral came through: hold it from the apply run, raise 'submit by hand'")
+    rfg.add_argument("job_id")
+    rfg.add_argument("--note", help="e.g. who referred you")
+    rfg.set_defaults(fn=cmd_referral)
+
     rn = sub.add_parser("run", help="unattended batches: rank jobs, call one skill per job headless, within a budget")
     rns = rn.add_subparsers(dest="run_cmd", required=True)
     rsc = rns.add_parser("score", help="/score-job the best-ranked found jobs (exit 1 on a stop that needs you, "
@@ -3144,8 +3538,8 @@ def build_parser() -> argparse.ArgumentParser:
     rpp = rns.add_parser("prepare", help="/prepare-job the best-ranked scored jobs (never applies)")
     _run_budget_args(rpp)
     rpp.set_defaults(fn=cmd_run_prepare)
-    rap = rns.add_parser("apply", help="/apply-job one prepared job: --job <id> required (never a batch); Tier A "
-                                       "is staged for review, never submitted; the skill submits or stages per auto_submit")
+    rap = rns.add_parser("apply", help="/apply-job one prepared job: --job <id> required (never a batch); "
+                                       "the skill submits or stages per auto_submit")
     _run_budget_args(rap)
     rap.set_defaults(fn=cmd_run_apply)
     rcp = rns.add_parser("cap", help="today's daily apply cap; --check exits 3 when it is reached")
@@ -3187,7 +3581,7 @@ def build_parser() -> argparse.ArgumentParser:
     bc.add_argument("job_ids", nargs="+")
     bc.add_argument("--stop-at", required=True, choices=["score", "prepare", "fill", "submit"])
     bc.add_argument("--job-stop", action="append", metavar="JOB_ID=STAGE",
-                    help="this job's own stop point (repeatable); Tier A / LinkedIn / readiness caps still apply")
+                    help="this job's own stop point (repeatable); LinkedIn / readiness caps still apply")
     bc.add_argument("--name")
     bc.add_argument("--dry-run", action="store_true")
     bc.add_argument("--json", action="store_true")

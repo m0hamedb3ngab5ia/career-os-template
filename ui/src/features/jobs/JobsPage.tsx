@@ -10,7 +10,7 @@ import { SegmentedControl } from "../../kit/SegmentedControl";
 import { Tabs } from "../../kit/Tabs";
 import { useToast } from "../../kit/Toast";
 import { formatCount } from "../../lib/format";
-import { useJobFacets, useExportJobs, useSelectJobs, useJobsList, useJobsTabs, useRememberView, useUiState, exportFilters } from "./api";
+import { useJobFacets, useExportJobs, useJobsList, useJobsTabs, useRememberView, useUiState, exportFilters } from "./api";
 import { COLUMNS } from "./cells";
 import { JobsBoard } from "./JobsBoard";
 import { JobsList, NotScoredList } from "./JobsCards";
@@ -24,9 +24,9 @@ const DEFAULT_PAGE_SIZE = 100;
 const SEARCH_DEBOUNCE_MS = 250;
 
 // Fallback labels until GET /api/jobs/tabs answers (the server's labels win).
-const TAB_LABELS: Record<TabKey, string> = { recommended: "Recommended", inprogress: "In progress", notscored: "Not scored", saved: "Saved", applied: "Applied" };
+const TAB_LABELS: Record<TabKey, string> = { recommended: "Recommended", inprogress: "In progress", notscored: "Not scored", applied: "Applied" };
 // Footer noun: "Showing 12 of 59 recommended jobs".
-const TAB_NOUNS: Record<TabKey, [string, string]> = { recommended: ["recommended job", "recommended jobs"], inprogress: ["job in progress", "jobs in progress"], notscored: ["unscored job", "unscored jobs"], saved: ["saved job", "saved jobs"], applied: ["applied job", "applied jobs"] };
+const TAB_NOUNS: Record<TabKey, [string, string]> = { recommended: ["recommended job", "recommended jobs"], inprogress: ["job in progress", "jobs in progress"], notscored: ["unscored job", "unscored jobs"], applied: ["applied job", "applied jobs"] };
 const VIEW_LABELS: Record<ViewKey, string> = { list: "List", table: "Table", board: "Board" };
 
 function errorText(e: unknown): string {
@@ -108,15 +108,6 @@ export function JobsPage() {
   const list = useJobsList({ ...filterParams, sort: listSort, limit: pageSize }, !meta.isPending);
   const tabs = useJobsTabs({ tab, q, location, posted, filters });
   const exporter = useExportJobs();
-  const pick = useSelectJobs();
-  const bulkPick = (on: boolean) =>
-    pick.mutate(
-      { ids: [...selected], selected: on },
-      {
-        onSuccess: () => toast.show({ message: `${on ? "Ticked" : "Unticked"} ${formatCount(nSel)} for pipeline` }),
-        onError: (e) => toast.show({ message: errorText(e) }),
-      },
-    );
   const captionId = useId();
   const panelId = useId();
 
@@ -325,16 +316,6 @@ export function JobsPage() {
             {nSel > 0 ? (
               <>
                 <span className="tabular">{formatCount(nSel)} selected</span>
-                 {tab === "notscored" ? null : (
-                  <>
-                    <Button size="small" disabled={pick.isPending} onClick={() => bulkPick(true)}>
-                      Tick for pipeline
-                    </Button>
-                    <Button size="small" disabled={pick.isPending} onClick={() => bulkPick(false)}>
-                      Untick
-                    </Button>
-                  </>
-                )}
                 <Button size="small" onClick={() => setSelected([])}>
                   Clear selection
                 </Button>

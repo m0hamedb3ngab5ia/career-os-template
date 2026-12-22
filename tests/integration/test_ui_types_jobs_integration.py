@@ -1,6 +1,6 @@
 """Typed responses for Today, Jobs (list + tabs), Job detail and Pipeline: each endpoint returns exactly the JSON
 its service builds (no key dropped by FastAPI's response filtering once the routes carry TypedDict shapes), pinned
-by a snapshot on the fictional UI data. Refresh with CAREEROS_UPDATE_SNAPSHOTS=1 (see docs/UI.md)."""
+by a snapshot on the fictional UI data. Refresh with CAREEROS_UPDATE_SNAPSHOTS=1 (see docs/_archive/UI.md)."""
 from __future__ import annotations
 
 import json

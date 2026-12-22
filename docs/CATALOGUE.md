@@ -14,7 +14,7 @@ The step-by-step path: [PROCESS.md](PROCESS.md).
 
 **High-odds strategy:** fresh postings first, then a short sourced note to a real person (referrals first) right after applying. Cold applications convert far worse than referred ones. Details and sources: [PROCESS.md](PROCESS.md) ("How career-os gets you interviews").
 
-Hard rules: no invented résumé facts, no guessed legal or salary answers, never automates LinkedIn (one read-only, attended Jobs-search scan aside), never sends a message for you, never submits Tier A.
+Hard rules: no invented résumé facts, no guessed legal or salary answers, never automates LinkedIn (one read-only, attended Jobs-search scan aside), never sends a message for you, never submits twice.
 
 ## 1. Set up
 
@@ -44,7 +44,7 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 | Add one job | Adds a posting by URL, or from alert-email JSON. | `careeros job add <url>`; `careeros job describe <id> --text-file <path>` | |
 | Add from a screenshot | Reads a posting screenshot, finds the real URL, adds the job, prepares it, stages the application and drafts outreach, then lists what to approve. A screenshot of a company page's "connections work here" list becomes referral drafts; career-os reminds you (phone Action Item, once per company) when a job there is queued or applied. | Send the screenshot in chat; `/add-job` | |
 | Check any job | Score a pasted posting without scouting it. | Paste it in chat, run `/score-job` | REQ-114 |
-| Job list and detail | Lists jobs by status; shows one job's documents, score, safety. | `careeros jobs list [--status queued]`, `careeros job show <id>`; UI Jobs | REQ-128, REQ-129 |
+| Job list and detail | Lists jobs by status (with `targets.yaml: pay`, ordered by fit x pay, pay range shown); shows one job's documents, score, safety. | `careeros jobs list [--status queued]`, `careeros job show <id>`; UI Jobs | REQ-128, REQ-129 |
 | Search filters | Shows every filter, its value, and how many postings each removed. | Say "only remote jobs posted in the last 14 days"; Search tab of `careeros view` | |
 | Block a company | Skips a company everywhere (scout and score keep enforcing it). | Say "don't apply to X"; "unblock X" reverses | |
 | Safety checks | Flags scam or ghost postings; one Action Item per dream company. | `careeros safety ghost-items`; say "this posting is fine" to clear | |
@@ -56,7 +56,6 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 | Score job | Scores fit 0-100, tier A/B/C, hard-filter fails, prepare or skip, and gaps. | `/score-job <id>`; `careeros run score` for a batch | |
 | Hard filters | Dealbreaker rules checked in code before any AI call. | `careeros job filters <id>` | |
 | Top picks | Best queued jobs by fit, with reasons. | UI Today; `/today` | REQ-127, REQ-130 |
-| Pick jobs | Tick the jobs the pipeline may touch; new postings start unticked. | Tick in UI Jobs; `careeros job select <id>` | REQ-104 |
 | Recredit skips | Re-checks low-fit skips against what your profile evidences. | `careeros jobs recredit [--write]` | |
 | Skip insights | Explains skip reasons, near-miss skills, filter unlock counts. | `careeros advise`; `careeros advise apply <id>` | REQ-152 |
 | Watch list | Raises an Urgent item and email for new fitting jobs at watched companies. | `watch: true` in `config/companies.yaml`; sent by `careeros tick` | REQ-159 |
@@ -68,6 +67,7 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 |---|---|---|---|
 | Prepare job | Runs score, tailor, cover letter, QA for one job. | `/prepare-job <id>` | |
 | Match and reuse | Scores each stored résumé against a job; reuses one if it is good enough. | `careeros resume match <id>`, `careeros resume pick <id>` | REQ-111, REQ-112, REQ-115 |
+| Questions for you | Lists skills postings want that your profile does not show, most-asked first, as questions only you can answer. | `careeros resume questions` | REQ-152 |
 | Bullet shortlist | Picks the best profile bullets for a posting without AI. | `careeros resume shortlist <id>` | |
 | Tailor résumé | Builds a one-page résumé from profile bullets by id only. | `/tailor-resume <id>` | |
 | Cover letter | Writes a short letter in your voice with sourced company facts. | `/write-cover-letter <id>` | |
@@ -83,13 +83,14 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 |---|---|---|---|
 | Fill plan | Builds the question plan for a Greenhouse or Ashby form. | `careeros apply plan <id>` | |
 | Fast fill | Stages the form in a browser via Playwright; never submits. | `careeros apply fill <id>` | |
+| Submit on your yes | Your explicit per-job Submit (chat or phone): re-checks every gate, records your words, clicks submit once on the staged tab, marks it applied. | Say "submit <company>"; `careeros apply submit <id> --approved "<words>"` | |
 | Approve draft | Records the candidate's yes to an AI-drafted answer so the fill can use it. Run only on their explicit yes. | `careeros apply approve-draft <id> "<question>"` | |
 | Apply in Chrome | Stages or submits one prepared application in Chrome. | `/apply-job <id>`; `careeros run apply --job <id>` | |
 | Batches | Plans and runs many jobs to a chosen stop point. | `careeros batch create <ids> --stop-at prepare`, `careeros batch run <id>` | REQ-117, REQ-118 |
 | Budgeted runs | Score or prepare in budgeted batches; pause, cap, catch up. | `careeros run prepare --preset small`, `careeros run list`, `careeros run pause` | |
 | Locks | Stops two runs touching one job. | `careeros job lock\|unlock\|check <id>` | |
 | Status changes | Records applied, skipped, and so on, with channel and note. | `careeros job status <id> <status> --channel referral` | |
-| Action Items | Things only you can do (open questions, legal answers). | "what needs me?"; `careeros action list`, `careeros action add`, `careeros action done <id>` | REQ-123 |
+| Action Items | Things only you can do (open questions, legal answers). | "what needs me?"; `careeros action list`, `careeros action add`, `careeros action done <id>`, `careeros action prune [--dry-run]` (daily, closes items that no longer apply) | REQ-123 |
 
 ## 6. Outreach and referrals
 
@@ -107,6 +108,7 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 | Record a delivery or bounce | Learns each company's email format; a bounce moves to the next guess. | `careeros outreach email-result <id>` | REQ-154 |
 | Contacts sheet | Who you reached, whether the email landed, when the follow-up is due; updates after every send or bounce. | `careeros tracker contacts` | REQ-154 |
 | Network match | Imports your LinkedIn export and shows jobs where you know someone. | `careeros network import <csv>`, `careeros network match` | |
+| Referral asks | Dream-list jobs apply right away; the same day `tick` raises a referral ask with a LinkedIn people-search link (plus known alumni or ex-colleagues) for you to send. A referral that came through before applying holds the job for you. | `careeros referral list`, `careeros referral got <job>` | |
 
 ## 7. Follow-ups and reminders
 
@@ -115,6 +117,9 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 | Follow-up nudges | Raises an Action Item for applied jobs and sent outreach with no reply. | `careeros tick` | REQ-154 |
 | Reach-out nag | Asks you to reach out for applied jobs after 14 days. | `careeros tick` | REQ-156 |
 | Inbox sync | Reads company mail, updates statuses, adds Action Items. | `/inbox-sync`; "check my inbox" | |
+| Rejection notes | Each rejection gets a class and the email's words; the report names fast rejections, repeat companies and lessons. | `careeros rejection report`; "why am I getting rejected" | |
+| Agreement pages | Passes an Agree/attestation page before the form when auto-submit is allowed, else stops with a reason; stalled sessions are killed and handed off. | `careeros apply interstitial --text-file F --button L` (apply-job 2b) | |
+| Apply tidy | Confirms late confirmation pages, closes finished apply tabs, lists unconfirmed submits. | `careeros apply tidy` | |
 | Scheduler | Runs `tick` on a schedule (macOS LaunchAgent). | `careeros schedule install`, `uninstall`, `status` | |
 | Tick | One pass: follow-ups, urgent items, digest. | `careeros tick [--dry-run]` | |
 
@@ -122,7 +127,9 @@ Hard rules: no invented résumé facts, no guessed legal or salary answers, neve
 
 | Feature | What it does | How to use | REQ |
 |---|---|---|---|
-| Email digest | Brief HTML email to yourself every N days (daily, weekly or `every_days`): follow-ups, deadlines, new jobs to apply to, items that need you. Each line has a prompt to paste into Claude that does it and closes the items (wording in `notify.prompts`). | `careeros notify setup`, `careeros notify test`, `careeros notify digest` | REQ-155 |
+| Email digest | Brief HTML email to yourself every N days (daily, weekly or `every_days`): "You moved forward" first (a company moved you to screening, interview or offer; subject "Next round: ..."), then the applications made for you since the last one, follow-ups, deadlines, items that need you. Each line has a prompt to paste into Claude that does it and closes the items (wording in `notify.prompts`). | `careeros notify setup`, `careeros notify test`, `careeros notify digest` | REQ-155 |
+| Freelance leads | Contract postings from public APIs/RSS and the job-alert emails sites send you, scored against your lanes, scam/stale posts dropped, top ones drafted from `profile/master.yaml` facts, emailed to you daily by `tick`. One-time gigs are tagged `quick-cash` (everything else `full-time contract`, part-time included) and ranked by estimated effective $/h; no hourly floor. Submits nothing; no site is scraped or logged in to. Config `config/freelance.yaml`. | `careeros freelance run [--no-send]` | |
+| Process retro + post-apply autopilot | Whole-process review daily and every 10 applications: slowest stage, Chrome apply attempts and verification errors, fill failures, QA scores, follow-up coverage (outreach sent, due, overdue, missed), replies by channel, missing confirmation emails, outreach email bounces by address pattern, failed or unconfirmed submissions, trend vs last retro; no Action Items. After a batch submits, Claude starts outreach + follow-up, inbox-sync and next-search agents unasked (sends still need a yes). | `careeros telemetry retro [--write]`, `/apply-job` step 7 | none yet |
 | Developer digest | Where applications get stuck: every `apply fill` attempt is logged (form labels, field types, error classes, refusal kinds, durations; never a value) to `data/telemetry/fills.jsonl`; pipeline stops come from job status history and failed run attempts. Recurring fill problems become `bottleneck` Action Items every `telemetry.sample_size` fills (never auto-fixed); a separate email (`telemetry.digest`) ranks them with a suggested fix each. | `careeros telemetry digest [--send]`, `careeros telemetry analyze` | none yet |
 | Urgent emails | One email for a fresh, high-fit job at a watched company. | `notify.urgent` in `config/pipeline.yaml` | REQ-159 |
 | Hiring seasons | Raises the weekly volume target in busy windows. | `volume.season_multiplier` in `config/targets.yaml` | REQ-160 |

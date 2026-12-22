@@ -157,8 +157,9 @@ def test_apply_rechecks_linkedin_before_run(settings):
     assert not run.calls and states(out) == ["needs_you"] and "LinkedIn" in out["selected"][0]["reason"]
 
 
-@pytest.mark.parametrize("stop_at,tier,want", [("submit", "B", "1"), ("submit", "A", "0"), ("fill", "B", "0")])
-def test_apply_reruns_submit_verdict_tier_a_never_submits(settings, stop_at, tier, want):
+@pytest.mark.parametrize("stop_at,tier,want", [("submit", "B", "1"), ("submit", "A", "1"), ("submit", "C", "0"),
+                                               ("fill", "B", "0")])
+def test_apply_reruns_submit_verdict(settings, stop_at, tier, want):
     allow_submit(settings)
     settings.pipeline["runs"]["auto_submit"]["allow"] = ["tier_a", "tier_b"]
     settings.pipeline["runs"]["preflight_doctor"] = False
@@ -173,21 +174,6 @@ def test_apply_reruns_submit_verdict_tier_a_never_submits(settings, stop_at, tie
     assert inv.calls and all(c["env"]["CAREEROS_AUTO_SUBMIT"] == want for c in inv.calls)
     assert all(len(c["cmd"]) and c["job_id"] == jid for c in inv.calls)  # one job per apply run
     assert out["selected"][0]["auto_submit"] is (want == "1")
-
-
-
-def test_tier_a_scored_after_create_is_capped_at_fill(settings):
-    allow_submit(settings)
-    settings.pipeline["runs"]["auto_submit"]["allow"] = ["tier_a", "tier_b"]
-    s = Store(settings)
-    jid = add_job(s, 1)  # found: no score.json at create, so no Tier A cap yet
-    b = batches.create(settings, [jid], "submit", now=NOW)
-    assert b["selected"][0]["stop_at"] == "submit" and "cap" not in b["selected"][0]
-    run = fake_run([], on_call=lambda n: n == 1 and put(s, jid, "scored", tier="A"))  # the score run: Tier A
-    r = batches.drive(settings, b["id"], run=run)["selected"][0]
-    assert [k for k, _, _ in run.calls] == ["score", "prepare", "apply"]
-    assert r["stop_at"] == "fill" and r["cap"].startswith("tier_a") and r["submit_reason"] == r["cap"]
-    assert r["auto_submit"] is False and run.calls[-1][2] != run.calls[0][2]  # apply ran with submit off
 
 
 def test_batch_lock_single_driver(settings):
@@ -343,10 +329,10 @@ def test_driver_stops_each_job_at_its_own_stop(settings):
     assert [(k, ids) for k, ids, _ in run.calls] == [("prepare", [b])]
 
 
-def test_e2e_013_02_tier_a_submit_never_submits(settings):
-    """E2E-013-02 (driver half): stops {tierA: submit} -> never submitted, the reason saved in the batch file."""
-    allow_submit(settings)
-    settings.pipeline["runs"]["auto_submit"]["allow"] = ["tier_a", "tier_b"]
+def test_e2e_013_02_tier_a_submit_follows_the_policy(settings):
+    """E2E-013-02 (driver half, amended by user decision 2026-12-10): stops {tierA: submit} -> not lowered; the
+    auto-submit verdict alone decides, reason saved in the batch file."""
+    allow_submit(settings)  # allow: [tier_b]
     s = Store(settings)
     a = put(s, add_job(s, 1), "prepared", tier="A", qa=True)
     bt = batches.create(settings, [a], "prepare", now=NOW, stops={a: "submit"})
@@ -355,5 +341,5 @@ def test_e2e_013_02_tier_a_submit_never_submits(settings):
     assert [k for k, _, _ in run.calls] == ["apply"]
     assert run.calls[0][2].raw["auto_submit"]["enabled"] is False
     saved = batches.load(settings, bt["id"])["selected"][0]
-    assert saved["auto_submit"] is False and "tier_a" in saved["submit_reason"] and "tier_a" in saved["cap"]
-    assert out["selected"][0]["stop_at"] == "fill"
+    assert saved["auto_submit"] is False and saved["submit_reason"] == "no allow rule matches" and "cap" not in saved
+    assert out["selected"][0]["stop_at"] == "submit"

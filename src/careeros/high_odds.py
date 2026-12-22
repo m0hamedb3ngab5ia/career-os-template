@@ -15,7 +15,7 @@ from careeros.store import Store
 from careeros.tracker import Tracker
 
 FRESH_URGENT_HOURS = 48
-DONE_STATUSES = {"applied", "screening", "interview", "offer", "rejected", "skipped", "withdrawn"}
+DONE_STATUSES = {"applied", "screening", "interview", "offer", "rejected", "skipped", "withdrawn", "ghosted"}
 REACH_FIRST = "reach_first"
 MAX_WORDS = 130  # message only, sign-off excluded (user 2026-11-18: 120; 2026-11-19: their own edited email ran 126)
 
@@ -84,7 +84,7 @@ def scan_fresh(s: Settings, now: datetime | None = None, *, send: Callable[..., 
         if h is None or h > FRESH_URGENT_HOURS:
             continue
         res = (send or notify.send_urgent)(
-            s, f"job:{jid}", f"Fresh: {p.title} at {p.company} (fit {sc.fit})",
+            s, f"job:{jid}", f"Apply early: {p.company} (fit {sc.fit})",
             f"{p.title} at {p.company}\nFit: {sc.fit}\nPosted about {h:.0f}h ago.\n{p.url or ''}\n\n{WHY['fresh']}")
         if str(res).startswith("error"):
             seen.remove(jid)  # send_urgent keeps the key unsent; retry next tick
@@ -203,7 +203,7 @@ def draft_problems(d: dict[str, Any], banned: list[str], max_words: int = MAX_WO
 
 def draft_ready(d: dict[str, Any]) -> bool:
     """Ready = passes the gate. `your_line` is optional: the candidate's approval in chat is enough (user 2026-11-18)."""
-    return d.get("qa_pass") is True
+    return d.get("qa_pass") is True and not d.get("hold")  # held (e.g. Hunter: no deliverable address): no send link
 
 
 def gate_outreach(data: dict[str, Any], banned: list[str], max_words: int = MAX_WORDS,

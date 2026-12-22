@@ -224,7 +224,7 @@ class RunControl:
         score / prepare / apply run (`careeros run <kind> --job <id> [--force]`, run id chosen here and returned
         as `run_id`). A dry run ranks and returns the selection in-process: it never calls Claude and takes no
         lock, so there is nothing to detach. JobNotRunnable (the runner's own reasons) before anything is
-        spawned when the job is not a candidate; Tier A is never submitted (the run stages it for review)."""
+        spawned when the job is not a candidate."""
         from careeros.runs.config import budget_for, load_runs_config
 
         if job_ids:
@@ -261,17 +261,9 @@ class RunControl:
 
             # the runner leaves a job out of retries to its Action Item: refuse it here, not in the detached child
             skip = Failures(self.rs).exhausted(kind, load_retry_config(cfg.raw)["max_attempts"])
-            from careeros.store import Store
-
-            store = Store(self.settings)
-            untick = kind != "score" and store.exists(job_id) and not store.is_selected(job_id)
-            if untick:  # REQ-137: scoring never ticks
-                store.set_selected([job_id], True)  # REQ-104: running one job ticks it
             ranked, excluded = select_candidates(self.settings, kind, cfg, self.now(), job_ids=ids, force=force,
                                                  skip_ids=skip)
             if not ranked:
-                if untick:  # refused: the tick never happened (REQ-114 "no run = unticked")
-                    store.set_selected([job_id], False)
                 raise JobNotRunnable(kind, {e["job_id"]: e["reason"] for e in excluded})
             run_id = new_run_id(kind, self.now())
         self._check_can_start()

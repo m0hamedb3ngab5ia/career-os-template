@@ -28,7 +28,7 @@ export function useJobText(id: string, name: string | undefined) {
   });
 }
 
-/** Approve = mark ready for /apply-job (status queued, ticked). Skip = status skipped. Neither submits anything. */
+/** Approve = mark ready for /apply-job (status queued). Skip = status skipped. Neither submits anything. */
 export function useDecide(id: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -37,7 +37,6 @@ export function useDecide(id: string) {
         status: action === "approve" ? "queued" : "skipped",
         note: action === "approve" ? "approved in inspector" : "skipped in inspector",
       });
-      if (action === "approve") await apiSend("POST", "/api/jobs/select", { ids: [id], selected: true });
     },
     onSuccess: () => qc.invalidateQueries(),
   });

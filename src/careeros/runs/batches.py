@@ -3,7 +3,7 @@
 The model and preview: which jobs can go, from which stage, in which order, and why the others cannot. The
 driver (`drive`, `careeros batch run <id>`) works the queue: one `run_batch(kind, job_ids=[id])` per job and
 stage, each under the global runner lock, and maps each outcome to a job state. Hard rules, not configurable:
-Tier A is never auto-submitted, LinkedIn Easy Apply is never automated (capped at prepare, re-checked before each
+LinkedIn Easy Apply is never automated (capped at prepare, re-checked before each
 apply run), apply is one job per run, and a batch may only narrow `runs.auto_submit` (the verdict is re-run right
 before each apply run; a no turns auto-submit off for that run only).
 Single writer: batch status and job states are written only by whoever holds `<id>.lock` (the driver while it
@@ -12,6 +12,7 @@ Files: `<runs_dir>/batches/<id>.json`, `<id>.lock`, `<id>.request`.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -27,7 +28,6 @@ from careeros.readiness import NotReady
 from careeros.runs import locks
 from careeros.runs.config import Budget, RunsConfig, load_runs_config
 from careeros.runs.failures import JOB_FAILURES, Failures
-from careeros.runs.policy import is_tier_a
 from careeros.runs.runner import JobNotRunnable, RunBusy, auto_submit_verdict, new_run_id, select_candidates
 from careeros.runs.store import RunStore, _dump, _load, iso, runs_dir_for
 from careeros.store import Store
@@ -40,9 +40,6 @@ _ID = re.compile(r"[\w-]{1,80}")
 # reasons found after the job-state rules passed: more telling than a later stage's "status found"
 # ponytail: these strings mirror the free-text reasons in runner.select_candidates; a rename there silently breaks this
 _HARD = ("not found", "pruned", "posting.json unreadable")
-
-
-_TIER_A_CAP = "tier_a: never auto-submitted, stops at fill"
 
 
 def _hard(reason: str) -> bool:
@@ -70,8 +67,6 @@ def _cap(settings: Settings, store: Store, jid: str, stop: str, ready) -> tuple[
         return "prepare", "LinkedIn: apply yourself on LinkedIn"
     if not ready():
         return "prepare", "setup not finished (readiness must-haves open): stops at prepare"
-    if stop == "submit" and is_tier_a((store._read(jid, "score.json") or {}).get("tier")):
-        return "fill", _TIER_A_CAP
     return stop, None
 
 
@@ -79,7 +74,7 @@ def preview(settings: Settings, job_ids: list[str], stop_at: str, now: datetime 
             stops: dict[str, str] | None = None) -> dict[str, Any]:
     """{stop_at, kind, selected, excluded}. Each selected job starts at the first stage it is eligible for and
     runs every later stage up to its stop point (`stops[job_id]`, else `stop_at`), lowered by the caps
-    (`_cap`: LinkedIn, readiness, Tier A; flagged postings are excluded by `select_candidates`); excluded jobs
+    (`_cap`: LinkedIn, readiness; flagged postings are excluded by `select_candidates`); excluded jobs
     carry the reason.
 
     `auto_submit` is only a provisional verdict, computed for jobs already at the apply stage; earlier-stage jobs
@@ -144,7 +139,7 @@ def _select(settings: Settings, store: Store, cfg: RunsConfig, now: datetime, id
     for i, kind in enumerate(kinds):
         if not remaining:
             break
-        ranked, out = select_candidates(settings, kind, cfg, now, job_ids=remaining, ticked=True)
+        ranked, out = select_candidates(settings, kind, cfg, now, job_ids=remaining)
         for r in ranked:
             selected.append({**r, "stage": kind, "stages": list(kinds[i:])})
         for e in out:  # a later stage's reason wins, except one found after the job-state rules passed
@@ -159,7 +154,7 @@ def _select(settings: Settings, store: Store, cfg: RunsConfig, now: datetime, id
 
 def job_runs(batch: dict[str, Any]) -> list[dict[str, Any]]:
     """The batch as the queue of runs the driver makes: one job per run, stages in order. `auto_submit` is
-    true only on an apply run whose job the policy allows (never Tier A, never below stop point `submit`)."""
+    true only on an apply run whose job the policy allows (never below stop point `submit`)."""
     return [{"job_id": r["job_id"], "kind": k, "job_ids": [r["job_id"]],
              "auto_submit": bool(r["auto_submit"]) and k == "apply"}
             for r in batch["selected"] for k in r["stages"]]
@@ -183,7 +178,6 @@ def create(settings: Settings, job_ids: list[str], stop_at: str, name: str | Non
     for r in batch["selected"]:
         r["state"] = "pending"
     _dump(_dir(settings) / f"{batch['id']}.json", batch)
-    Store(settings).set_selected([r["job_id"] for r in batch["selected"]], True)  # Start ticks them (REQ-104)
     return batch
 
 
@@ -297,8 +291,6 @@ def _job_stages(settings: Settings, b: dict[str, Any], r: dict[str, Any], cfg: R
                     r["state"], r["reason"] = "needs_you", "LinkedIn: apply yourself on LinkedIn"
                     return None
                 at = r.get("stop_at") or b["stop_at"]  # per-job stop (REQ-118); old batches: the batch's
-                if at == "submit" and is_tier_a((store._read(jid, "score.json") or {}).get("tier")):
-                    at, r["stop_at"], r["cap"] = "fill", "fill", _TIER_A_CAP  # scored Tier A after create
                 ok, why = (auto_submit_verdict(settings, store, cfg, r) if at == "submit"
                            else (False, r.get("cap") or f"stop point {at}: never submits"))
                 r["auto_submit"], r["submit_reason"] = ok, why
@@ -424,12 +416,39 @@ def drive(settings: Settings, batch_id: str, *, invoke=None, now=_utcnow, cancel
             save()
         else:
             b["status"] = "done"
+        new = [j for j in submitted_ids(settings, b) if j not in (b.get("post_apply") or [])]
+        if new:  # post-apply autopilot, headless half: next tick runs inbox-sync + scout now
+            flag_post_apply(settings, new)
+            b["post_apply"] = [*(b.get("post_apply") or []), *new]
     finally:
         if b["status"] == "running":  # crashed mid-job: resumable with `careeros batch run`
             b["status"], b["reason"] = "paused", "driver stopped"
         save()
         locks.release(_lock_path(settings, batch_id), lk.token)
     return b
+
+
+POST_APPLY = "post_apply.json"
+
+
+def submitted_ids(settings: Settings, b: dict[str, Any]) -> list[str]:
+    """Jobs this batch applied to: an apply stage that ended done with the job now `applied`."""
+    store = Store(settings)
+    return [r["job_id"] for r in b.get("selected") or [] if "apply" in (r.get("stages") or [])
+            and r.get("state") == "done" and store.get_status(r["job_id"]) == "applied"]
+
+
+def flag_post_apply(settings: Settings, job_ids: list[str]) -> None:
+    """Ask the next `careeros tick` to run inbox-sync and scout now (user 2026-12-01: post-apply is a given).
+    Outreach drafting needs chat (sub-agents); tick already raises a `reach_out` item per applied job."""
+    p = RunStore(settings).dir / POST_APPLY
+    try:
+        old = json.loads(p.read_text(encoding="utf-8")).get("job_ids") or []
+    except (OSError, ValueError, AttributeError):
+        old = []
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"job_ids": [*old, *[j for j in job_ids if j not in old]], "at": iso(_utcnow())}),
+                 encoding="utf-8")
 
 
 def _cancel_rest(b: dict[str, Any]) -> None:

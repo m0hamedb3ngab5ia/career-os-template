@@ -11,8 +11,7 @@
 #
 # What you can leave as is (reusable default: fine to keep):
 #   - labels, title_keywords, skill_keywords, cover_letter, the excluded categories.
-#     Add a category = add a block here (and name it in config/targets.yaml categories). The first
-#     3 outputs of a new category are review_required regardless of tier.
+#     Add a category = add a block here (and name it in config/targets.yaml categories).
 # ==================================================================================================
 
 # reusable default: fine to keep (everything except bullet_priority)
@@ -23,7 +22,6 @@ swe_backend:
   resume_template: default
   bullet_priority: [acme, initech_intern, widgetizer]   # INSERT: entry ids from your master.yaml, most relevant first, e.g. [northwind, tasklight]
   cover_letter: true
-  new_category_reviews_remaining: 0
 
 swe_fullstack:
   label: Software Engineer (Full Stack)
@@ -32,7 +30,6 @@ swe_fullstack:
   resume_template: default
   bullet_priority: [acme, initech_intern, widgetizer]   # INSERT: entry ids from your master.yaml, most relevant first, e.g. [northwind, tasklight]
   cover_letter: true
-  new_category_reviews_remaining: 0
 
 swe_platform:
   label: Software Engineer (Platform / Infra)
@@ -41,7 +38,6 @@ swe_platform:
   resume_template: default
   bullet_priority: [acme, initech_intern, widgetizer]   # INSERT: entry ids from your master.yaml, most relevant first, e.g. [northwind, tasklight]
   cover_letter: true
-  new_category_reviews_remaining: 3
 
 data_engineering:
   label: Data Engineer
@@ -50,7 +46,6 @@ data_engineering:
   resume_template: default
   bullet_priority: [acme, initech_intern, widgetizer]   # INSERT: entry ids from your master.yaml, most relevant first, e.g. [northwind, tasklight]
   cover_letter: true
-  new_category_reviews_remaining: 0
 
 ml_engineering:
   label: ML / AI Engineer
@@ -59,7 +54,6 @@ ml_engineering:
   resume_template: default
   bullet_priority: [acme, initech_intern, widgetizer]   # INSERT: entry ids from your master.yaml, most relevant first, e.g. [northwind, tasklight]
   cover_letter: true
-  new_category_reviews_remaining: 3
 
 swe_mobile:
   label: Software Engineer (iOS / Mobile)
@@ -68,7 +62,6 @@ swe_mobile:
   resume_template: default
   bullet_priority: [acme, initech_intern, widgetizer]   # INSERT: entry ids from your master.yaml, most relevant first, e.g. [northwind, tasklight]
   cover_letter: true
-  new_category_reviews_remaining: 3
 
 quant_dev:
   label: Quant Developer / Trading Systems
@@ -77,7 +70,6 @@ quant_dev:
   resume_template: default
   bullet_priority: [acme, initech_intern, widgetizer]   # INSERT: entry ids from your master.yaml, most relevant first, e.g. [northwind, tasklight]
   cover_letter: true
-  new_category_reviews_remaining: 3
 
 sre_devops:
   label: SRE / DevOps
@@ -86,7 +78,6 @@ sre_devops:
   resume_template: default
   bullet_priority: [acme, initech_intern, widgetizer]   # INSERT: entry ids from your master.yaml, most relevant first, e.g. [northwind, tasklight]
   cover_letter: false
-  new_category_reviews_remaining: 3
 
 # Excluded (scorer still labels them so we can see what was skipped). reusable default: fine to keep
 product_manager: {label: Product Manager, title_keywords: [product manager, apm, program manager], excluded: true}

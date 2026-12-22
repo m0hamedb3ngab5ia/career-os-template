@@ -66,7 +66,7 @@ export const ACTION_TYPES: CodeTable = {
   other: { label: "Other", tone: "gray" },
 };
 
-// Wording from docs/UI.md "Stop-reason chips": green = the run did its job, orange = it needs you.
+// Wording from docs/_archive/UI.md "Stop-reason chips": green = the run did its job, orange = it needs you.
 export const STOP_REASONS: CodeTable = {
   completed: { label: "Done", tone: "green" },
   budget_reached: { label: "Job budget used", tone: "green" },
@@ -116,7 +116,7 @@ export const HUMAN = {
     "dry run": "Preview", runs: "Automation", "action item": "task", scout: "Job discovery",
     tick: "Automation schedule", schedule: "Automation schedule", "catch-up": "Missed runs",
     "qa-review fail": "Documents need review",
-    "tier a": "Top choice (always submitted by you)",
+    "tier a": "Top choice",
   },
 } as const;
 

@@ -95,7 +95,7 @@ their yes; until then leave `status: proposed` and add `careeros action add "app
 Once a genre's standard is approved, it is the only source: delete or replace the tone, shape and wording rules
 for that genre in the drafting skill, `style_guide.md` and other docs with one line pointing at the standard.
 Keep hard gates (word limits enforced in `config/qa.yaml`, banned phrases, fabrication rules); point them at the
-standard as their reason. Skill text is code: change it in the template first. Personal standards and edit
+standard as their reason. Personal standards and edit
 files stay in the private `profile/voice/`.
 
 ## 5. Every draft afterwards

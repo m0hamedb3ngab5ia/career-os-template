@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import sys
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -85,7 +85,8 @@ def test_degree_read_back_by_keyword():
 def test_run_closes_its_tab_when_fill_raises(monkeypatch, tmp_path):
     from unittest.mock import MagicMock
     p = MagicMock()
-    page = p.chromium.connect_over_cdp.return_value.contexts[0].new_page.return_value
+    page = MagicMock()
+    monkeypatch.setattr(gh_fill.browser, "background_page", lambda b, ctx: page)
     monkeypatch.setattr(gh_fill, "sync_playwright", lambda: MagicMock(__enter__=lambda s: p))
     monkeypatch.setattr(gh_fill, "fill", MagicMock(side_effect=RuntimeError("boom")))
     with pytest.raises(RuntimeError, match="boom"):
@@ -270,7 +271,7 @@ def test_plan_problems_distinct_essays_and_short_answers_pass():
     assert gh_fill.plan_problems(p) == []
 
 
-def test_fill_reuses_the_jobs_open_tab_and_closes_duplicates():
+def test_fill_reuses_the_jobs_open_tab_and_closes_duplicates(monkeypatch):
     from types import SimpleNamespace
 
     def pg(url):
@@ -278,13 +279,41 @@ def test_fill_reuses_the_jobs_open_tab_and_closes_duplicates():
 
     a, b, other = (pg("https://jobs.ashbyhq.com/acme/123/application"), pg("https://jobs.ashbyhq.com/acme/123/"),
                    pg("https://jobs.ashbyhq.com/acme/999/application"))
-    ctx = SimpleNamespace(pages=[a, other, b], new_page=MagicMock())
-    page, fresh = gh_fill.job_tab(ctx, "https://jobs.ashbyhq.com/acme/123/application")
-    assert page is a and not fresh and b.close.called and not other.close.called and not ctx.new_page.called
-    page, fresh = gh_fill.job_tab(SimpleNamespace(pages=[other], new_page=MagicMock(return_value=b)),
-                                  "https://jobs.ashbyhq.com/acme/123")
-    assert page is b and fresh
+    new = MagicMock(return_value=b)
+    monkeypatch.setattr(gh_fill.browser, "background_page", new)
+    ctx = SimpleNamespace(pages=[a, other, b])
+    page, fresh = gh_fill.job_tab("B", ctx, "https://jobs.ashbyhq.com/acme/123/application")
+    assert page is a and not fresh and b.close.called and not other.close.called and not new.called
+    ctx = SimpleNamespace(pages=[other])
+    page, fresh = gh_fill.job_tab("B", ctx, "https://jobs.ashbyhq.com/acme/123")
+    assert page is b and fresh and new.call_args.args == ("B", ctx)  # a background tab: never steals focus
     gh = "https://job-boards.greenhouse.io/embed/job_app?for=acme&token="
     one, two = pg(gh + "1"), pg(gh + "2")
-    page, fresh = gh_fill.job_tab(SimpleNamespace(pages=[one, two], new_page=MagicMock()), gh + "2")
+    page, fresh = gh_fill.job_tab("B", SimpleNamespace(pages=[one, two]), gh + "2")
     assert page is two and not fresh and not one.close.called  # another Greenhouse job is a different tab
+
+
+def _file_plan():
+    return {"fields": [{"field_id": "resume", "label": "Resume/CV", "type": "file", "value": "/x/resume.pdf",
+                        "source": "profile"}]}
+
+
+def test_fill_waits_for_network_idle_before_greenhouse_upload(tmp_path):
+    """job-boards wires its uploader after load: a file set before the network settles shows "Cannot read
+    properties of undefined (reading 'uploadFile')" and no chip (seen on several live job-boards fills). Wait first."""
+    page = MagicMock()
+    page.locator.return_value.count.side_effect = [0, 1]  # no iframe, then the field exists
+    gh_fill.fill(_file_plan(), page, tmp_path, url="http://x")
+    calls = [c[0] for c in page.mock_calls]
+    idle = next(i for i, c in enumerate(page.mock_calls) if c == call.wait_for_load_state("networkidle", timeout=15_000))
+    assert idle < calls.index("locator().set_input_files")
+
+
+def test_fill_uploads_when_network_never_idles(tmp_path):
+    """Pages with endless polling never reach networkidle: the bounded wait times out and the fill goes on."""
+    page = MagicMock()
+    page.locator.return_value.count.side_effect = [0, 1]
+    page.wait_for_load_state.side_effect = lambda state=None, **kw: (_ for _ in ()).throw(
+        TimeoutError("networkidle")) if state == "networkidle" else None
+    summary = gh_fill.fill(_file_plan(), page, tmp_path, url="http://x")
+    assert summary["failed"] == [] and summary["filled"] == 1

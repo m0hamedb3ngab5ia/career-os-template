@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Iterable
 
+from careeros import pay
 from careeros.config import VOLUME_INTS, Settings, _check_company_caps, _check_volume, normalize_company
 from careeros.models import Posting
 
@@ -169,6 +170,7 @@ class Policy:
     cooldown_days: int = 30
     cluster_days: int = 7
     caps: dict[str, tuple[int, int]] = field(default_factory=dict)   # canonical key -> (max, window_days)
+    cooldowns: dict[str, int] = field(default_factory=dict)          # canonical key -> cooldown_days override
     aliases: dict[str, str] = field(default_factory=dict)            # normalized name -> canonical key
     similar: frozenset[str] = frozenset()
 
@@ -188,6 +190,8 @@ class Policy:
             for a in cap.get("aliases") or []:
                 p.aliases[normalize_company(a)] = canon
             p.caps[canon] = (int(cap.get("max", p.default_max)), int(cap.get("window_days", DEFAULT_WINDOW_DAYS)))
+            if cap.get("cooldown_days") is not None:
+                p.cooldowns[canon] = int(cap["cooldown_days"])
         cats = s.targets.get("categories") or {}
         wanted = set(cats.get("primary") or []) | set(cats.get("secondary") or [])
         if not wanted:
@@ -225,6 +229,7 @@ class JobRecord:
     rejected_at: date | None = None
     closes_at: date | None = None
     pruned: bool = False                 # posting.json stubbed by `careeros prune` (retention)
+    priority: float | None = None        # fit x pay factor (careeros.pay); None = rank by fit
 
 
 def _local_date(at: Any) -> date | None:
@@ -252,6 +257,18 @@ def _deferral_note(hist: list[dict[str, Any]]) -> str | None:
     note = note[len("company "):] if note.startswith("company ") else note
     head = re.split(r"[:\s]", note, maxsplit=1)[0]
     return head if head in DEFERRED_REASONS else None
+
+
+def _skip_reason(status: str, hist: list[dict[str, Any]], score: dict[str, Any]) -> str | None:
+    """Why the job is skipped. The latest `skipped` note wins over score.json: a job the gate deferred and the user
+    then rejected ("user: pay band too senior") is rejected, not waiting for a slot."""
+    reason = score.get("skip_reason")
+    if status != "skipped":
+        return reason
+    if deferred := _deferral_note(hist):
+        return deferred
+    last = next((h for h in reversed(hist) if h.get("status") == "skipped"), {})
+    return None if reason in DEFERRED_REASONS and str(last.get("note") or "").strip() else reason
 
 
 def load_records(settings: Settings, store: Any = None, tracker: Any = None) -> list[JobRecord]:
@@ -282,10 +299,11 @@ def load_records(settings: Settings, store: Any = None, tracker: Any = None) -> 
                             None) or _iso_date(row.get("LastEmailDate"))
         out.append(JobRecord(job_id=jid, company=p.company, title=p.title, status=status, fit=_int(sc.get("fit")),
                              category=sc.get("category"), decision=sc.get("decision"),
-                             skip_reason=(_deferral_note(hist) if status == "skipped" else None)
-                             or sc.get("skip_reason"), date_applied=applied, rejected_at=rejected,
+                             skip_reason=_skip_reason(status, hist, sc), date_applied=applied, rejected_at=rejected,
                              closes_at=posting_closes_at(p),
-                             pruned=bool((store._read(jid, "posting.json") or {}).get("pruned"))))
+                             pruned=bool((store._read(jid, "posting.json") or {}).get("pruned")),
+                             priority=pay.priority(settings, p.model_dump(), _int(sc.get("fit")))
+                             if pay.enabled(settings) else None))
     for jid, row in rows.items():
         status = str(row.get("Status") or "found")
         out.append(JobRecord(job_id=jid, company=str(row.get("Company") or ""), title=str(row.get("Role") or ""),
@@ -335,7 +353,8 @@ def _evaluate(company: str, records: Iterable[JobRecord], policy: Policy, today:
             and (r.job_id == include or _competes(r))]
 
     rejections = [r.rejected_at for r in recs if r.status == "rejected" and r.rejected_at]
-    cd_end = max(rejections) + timedelta(days=policy.cooldown_days) if rejections and policy.cooldown_days else None
+    cd_days = policy.cooldowns.get(key, policy.cooldown_days)
+    cd_end = max(rejections) + timedelta(days=cd_days) if rejections and cd_days else None
     if cd_end and cd_end <= today:
         cd_end = None
 
@@ -360,7 +379,7 @@ def _evaluate(company: str, records: Iterable[JobRecord], policy: Policy, today:
             (selectable_reserved if e["reserved"] else selectable_pool).append(r)
 
     def by_fit(r: JobRecord) -> tuple:
-        return (-(r.fit or 0), r.closes_at or date.max, r.job_id)
+        return (-(r.priority or r.fit or 0), r.closes_at or date.max, r.job_id)
 
     selectable_reserved.sort(key=by_fit)
     selectable_pool.sort(key=lambda r: (0 if beats_cooldown(r) else 1, *by_fit(r)))
@@ -472,8 +491,12 @@ def order_jobs(jobs: list[dict[str, Any]], *, records: Iterable[JobRecord], poli
         r = by_id.get(j["job_id"])
         e = flags.get(j["job_id"], {})
         out.append({**j, "urgent": bool(e.get("urgent")), "closes_at": _iso(r.closes_at) if r else None})
-    return sorted(out, key=lambda j: (not j["urgent"], j["closes_at"] or "9999-99-99", -(j.get("fit") or 0),
-                                      j["job_id"]))
+
+    def prio(j: dict[str, Any]) -> float:
+        r = by_id.get(j["job_id"])
+        return (r.priority if r else None) or j.get("fit") or 0
+
+    return sorted(out, key=lambda j: (not j["urgent"], j["closes_at"] or "9999-99-99", -prio(j), j["job_id"]))
 
 
 # --- transparency ---------------------------------------------------------------------------------------
@@ -502,3 +525,28 @@ def transparency_note(company: str, *, records: Iterable[JobRecord], exclude_job
 __all__ = ["JobRecord", "Policy", "posting_closes_at", "closes_at_iso", "parse_deadline_text", "load_records",
            "slots", "rank_candidates", "gate", "order_jobs", "active_applications", "transparency_note",
            "SUBMITTED", "RESERVED", "DEFERRED_REASONS"]
+
+
+def requeue(settings: Settings, *, company: str | None = None, dry_run: bool = False,
+            ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(requeued, still deferred): jobs skipped as company_cap / cooldown whose gate is open now go back to `scored`.
+    Other skips, and deferred jobs whose posting retention pruned, are never touched."""
+    from careeros.tracker import set_status_both
+
+    policy, records = Policy.from_settings(settings), load_records(settings)
+    want = policy.company_key(company) if company else None
+    requeued: list[dict[str, Any]] = []
+    waiting: list[dict[str, Any]] = []
+    for r in records:
+        if r.status != "skipped" or r.skip_reason not in DEFERRED_REASONS or r.pruned:
+            continue  # a pruned posting is only a preview: prepare-job would refuse it
+        if want is not None and policy.company_key(r.company) != want:
+            continue
+        g = gate(r.job_id, records=records, policy=policy)
+        (requeued if g["allowed"] else waiting).append(
+            {"job_id": r.job_id, "company": r.company, "title": r.title, "was": r.skip_reason,
+             "reason": g["reason"], "urgent": g["urgent"], "closes_at": g["closes_at"], "until": g["until"]})
+    if not dry_run:
+        for it in requeued:
+            set_status_both(settings, it["job_id"], "scored", f"requeued: {it['was']} cleared")
+    return requeued, waiting

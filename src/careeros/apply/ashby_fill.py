@@ -6,9 +6,11 @@ combobox, resume = a hidden file input. Never submits.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
+from careeros.apply import gh_schema
 from careeros.apply.questions import select_eeo_option
 
 
@@ -35,10 +37,15 @@ def fill_one(root: Any, f: dict[str, Any]) -> bool:
     w = wrapper(root, fid)
     if t in ("text", "textarea", "date"):
         box = w.locator("input:not([type=file]):not([type=checkbox]), textarea").first
-        box.fill(str(v))
-        if t == "date":
+        if t == "date":  # the picker parses ISO as UTC (a day early) and "2026" as 12/31/2025: type MM/DD/YYYY only
+            want = gh_schema.as_date(str(v))
+            if want is None:
+                return False
+            box.fill(want)
             box.press("Enter")
-        return box.input_value().strip() != "" if t == "date" else box.input_value() == str(v)
+            return gh_schema.as_date(box.input_value()) == want
+        box.fill(str(v))
+        return box.input_value() == str(v)
     if t == "file":
         w.locator("input[type=file]").set_input_files(v)
         w.get_by_text(Path(v).name).first.wait_for()
@@ -65,7 +72,12 @@ def fill_one(root: Any, f: dict[str, Any]) -> bool:
         box.click()
         box.fill(city)
         root.get_by_role("option").first.click()
-        return city.lower() in box.input_value().lower()
+        from playwright.sync_api import expect  # optional dependency (fast-apply extra)
+        try:  # the picked place is written back a moment after the click (the box is blank meanwhile)
+            expect(box).to_have_value(re.compile(re.escape(city), re.I), timeout=5_000)
+        except AssertionError:
+            return False
+        return True
     if t == "select":
         if w.locator("select").count():
             w.locator("select").select_option(label=str(v))

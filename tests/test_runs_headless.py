@@ -80,6 +80,17 @@ def test_build_command_adds_model_when_set():
     assert cmd[cmd.index("--model") + 1] == "sonnet"
 
 
+def test_llm_models_picks_the_model_per_kind_and_falls_back_to_model_hint():
+    load = lambda llm: load_runs_config(type("S", (), {"pipeline": {"llm": llm}})())  # noqa: E731
+    cfg = load({"models": {"score": "sonnet"}, "model_hint": "opus"})
+    model = lambda kind: (c := build_command(cfg, "/x", kind=kind))[c.index("--model") + 1]  # noqa: E731
+    assert (model("score"), model("prepare")) == ("sonnet", "opus")
+    assert "--model" not in build_command(load({"models": {"score": "sonnet"}}), "/x", kind="prepare")
+    for bad in ({"scoring": "sonnet"}, {"score": 5}, ["sonnet"]):
+        with pytest.raises(Exception, match="llm.models"):
+            load({"models": bad})
+
+
 def test_parse_stream_reads_init_and_final_result():
     r = parse_stream(ok_events("done\nRESULT: {}"))
     assert r.session_id == "sid-1" and r.result_text == "done\nRESULT: {}" and r.num_turns == 3
@@ -299,6 +310,14 @@ def test_headless_cmd_allowed_tools_is_replaced_by_the_per_kind_list(flag):
     assert "WebFetch" not in cmd[cmd.index("--allowedTools") + 1].split(",")
 
 
+def test_parse_result_line_accepts_backticks_and_bullets():
+    # inbox_sync runs failed nightly: the skill wrapped the line in backticks, so the parser saw no RESULT
+    assert parse_result_line('done\n\n`RESULT: {"skill": "inbox-sync"}`\n\nNext:\n- Me: nothing') == {"skill": "inbox-sync"}
+    assert parse_result_line('- **RESULT:** {"a": 1}') == {"a": 1}
+    assert parse_result_line('```\nRESULT: {"a": 2}\n```') == {"a": 2}
+    assert parse_result_line("the RESULT: {not json}") is None
+
+
 def test_extract_master_skill_result_line_is_the_json_the_runner_parses():
     # B2: the skill printed `RESULT: proposed`, which parse_result_line can't read -> invalid_result
     from pathlib import Path
@@ -352,3 +371,33 @@ def test_extract_master_refusal_and_missing_cli_are_not_ok():
     assert classify(_res(result_text="I can't help"), CFG, "extract_master", "")[0] != "ok"
     missing = HeadlessResult(exit_code=127, stderr_tail="claude: not found")
     assert classify(missing, CFG, "extract_master", "")[0] == "error"
+
+
+def test_inbox_sync_reads_gmail_through_chrome_not_the_gmail_mcp():
+    """Gmail = Claude in Chrome (read-only): the scheduled inbox_sync launches with --chrome and the Chrome tools,
+    and a Gmail MCP that needs auth is never a stop; no Chrome at startup is."""
+    cmd = build_command(CFG, "/inbox-sync", session_id="u", kind="inbox_sync")
+    assert "--chrome" in cmd
+    assert "mcp__claude-in-chrome__*" in cmd[cmd.index("--allowedTools") + 1]
+    gmail_down = [*CHROME_OK, {"name": "claude.ai Gmail", "status": "needs-auth"}]
+    out, _ = classify(res_of(ok_events('RESULT: {"skill": "inbox-sync"}', mcp_servers=gmail_down)), CFG, "inbox_sync", "")
+    assert out != "auth_required"
+    out, detail = classify(res_of(ok_events('RESULT: {"skill": "inbox-sync"}')), CFG, "inbox_sync", "")
+    assert out == "auth_required" and "Chrome not connected" in detail
+
+
+def test_lean_command_turns_off_slash_commands_mcp_and_unlisted_tools():
+    cmd = build_command(CFG, "PROMPT", session_id="u", kind="score", lean=True)
+    assert cmd[-2:] == ["--", "PROMPT"]
+    assert "--disable-slash-commands" in cmd and "--strict-mcp-config" in cmd
+    assert cmd[cmd.index("--mcp-config") + 1] == '{"mcpServers":{}}'
+    allowed = cmd[cmd.index("--allowedTools") + 1].split(",")
+    assert cmd[cmd.index("--tools") + 1].split(",") == list(dict.fromkeys(t.split("(")[0] for t in allowed))
+    assert "--system-prompt" in cmd and "--append-system-prompt" in cmd  # the shell rule still applies
+
+
+def test_lean_is_ignored_for_other_clis():
+    from dataclasses import replace
+
+    cfg = replace(CFG, cli="codex", headless_cmd=["codex", "exec"])
+    assert "--disable-slash-commands" not in build_command(cfg, "/x", kind="score", lean=True)

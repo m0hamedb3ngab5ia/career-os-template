@@ -47,7 +47,7 @@ def state(last_tick=None, **last_runs):
 
 
 def acts(decisions):
-    return {d.kind: d.action for d in decisions if d.kind not in ("inbox_sync", "scout_targets")}
+    return {d.kind: d.action for d in decisions if d.kind not in ("inbox_sync", "scout_targets", "apply")}
 
 
 # --- config -----------------------------------------------------------------------------------------------
@@ -63,7 +63,7 @@ def test_defaults_and_example_agree():
     assert d.jobs["scout"].every_minutes == 180 and d.jobs["prune"].every_minutes == 7 * 24 * 60
     assert d.jobs["score"].at == [time(1)] and d.jobs["prepare"].at == [time(2)]
     assert d.jobs["inbox_sync"].at == [time(8), time(18)] and d.jobs["inbox_sync"].enabled is False
-    assert d.jobs["inbox_sync"].mcp_servers == ["gmail"]
+    assert d.jobs["inbox_sync"].mcp_servers == []   # Gmail = Claude in Chrome, not the Gmail MCP
 
 
 def test_old_cron_strings_fail_with_a_migration_hint():
@@ -113,8 +113,8 @@ def test_quiet_end_after():
 def test_first_tick_runs_everything_outside_quiet_hours():
     d = plan_tick(cfg(), state(), at(20), paused=False)
     assert acts(d) == {"scout": "run", "score": "run", "prepare": "run", "prune": "run"}
-    assert [x.kind for x in d] == ["scout", "scout_targets", "inbox_sync", "score", "prepare", "prune"]
-    assert {x.kind: x.action for x in d}["inbox_sync"] == "disabled"
+    assert [x.kind for x in d] == ["scout", "scout_targets", "inbox_sync", "score", "prepare", "apply", "prune"]
+    assert {x.kind: x.action for x in d}["inbox_sync"] == {x.kind: x.action for x in d}["apply"] == "disabled"
 
 
 def test_claude_runs_wait_in_quiet_hours_but_scout_does_not():
@@ -203,10 +203,28 @@ def test_nightly_slot_uses_last_tick_as_reference_before_the_first_run():
     assert acts(plan_tick(nightly(), s, at(1, 5, day=27), paused=False))["score"] == "run"
 
 
-def test_nightly_slot_missed_while_asleep_goes_to_catch_up():
+def test_nightly_slot_missed_while_asleep_runs_once_on_wake():
+    """User 2026-12-19: a missed night runs by itself; nobody types a catch-up command."""
     s = state(at(23), score=at(1), prepare=at(2))
+    d = acts(plan_tick(nightly(), s, at(7, day=27), paused=False))
+    assert d["score"] == d["prepare"] == "run"
+    ran = state(at(7, day=27), score=at(7, day=27), prepare=at(7, day=27))
+    assert acts(plan_tick(nightly(), ran, at(7, 15, day=27), paused=False))["score"] == "not_due"
+
+
+def test_nightly_slot_missed_until_work_hours_runs_when_quiet_hours_end():
+    s = state(at(23), score=at(1), prepare=at(2))
+    d = acts(plan_tick(nightly(), s, at(11, day=27), paused=False))
+    assert d["score"] == d["prepare"] == "wait_quiet"
+    s = state(at(17, 50, day=27), score=at(1), prepare=at(2))
+    d = acts(plan_tick(nightly(), s, at(18, 5, day=27), paused=False))
+    assert d["score"] == d["prepare"] == "run"
+
+
+def test_many_missed_nights_are_one_run_on_wake():
+    s = state(at(23, day=20), score=at(1, day=20), prepare=at(2, day=20))
     d = {x.kind: x for x in plan_tick(nightly(), s, at(7, day=27), paused=False)}
-    assert d["score"].action == "missed" and d["score"].slots == 1 and d["prepare"].action == "missed"
+    assert (d["score"].action, d["prepare"].action) == ("run", "run")
 
 
 def test_time_of_day_slot_inside_quiet_hours_waits_for_their_end():
@@ -239,4 +257,4 @@ def acts_all(decisions):
 def test_a_partial_job_block_keeps_the_default_timing():
     c = load_schedule(S({"jobs": {"inbox_sync": {"enabled": True}, "scout": {}}}))
     assert c.jobs["inbox_sync"].enabled and c.jobs["inbox_sync"].at == [time(8), time(18)]
-    assert c.jobs["inbox_sync"].mcp_servers == ["gmail"] and c.jobs["scout"].every_minutes == 180
+    assert c.jobs["inbox_sync"].allowed_tools_extra[0] == "ToolSearch" and c.jobs["scout"].every_minutes == 180

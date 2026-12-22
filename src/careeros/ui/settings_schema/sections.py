@@ -119,6 +119,7 @@ def _min_below_max(values: dict[str, Any]) -> list[tuple[str, str]]:
 
 # --- fields -------------------------------------------------------------------------------------------------
 
+
 def _num(file: str, key: str, label: str, default: Any, *, lo: float | None = 0, hi: float | None = None,
          integer: bool = True, unit: str = "", help: str = "", recommended: bool = True, control: str = "number",
          step: float | None = None, nullable: bool = False, personal: bool = False) -> Field:
@@ -152,7 +153,6 @@ AS = policy.DEFAULT_AUTO_SUBMIT
 
 NEVER_APPLY = Policy("Applying", "Runs never apply in this version",
                      "Scheduled and manual runs score and prepare only; you submit every application.")
-TIER_A = Policy("Tier A auto-submit", "Never", "Dream companies are always submitted by you.")
 LINKEDIN = Policy("LinkedIn messages", "Draft only", "LinkedIn is never automated; you send every message.")
 THANK_YOU = Policy("Thank-you notes after interviews", "Always written by you",
                    "Thank-you notes are never drafted or sent automatically.")
@@ -176,11 +176,9 @@ MANUAL_LOCK = Policy("Manual commands during a run", "Share the job lock",
 
 
 def _tier(t: str, desc: str, auto: bool, cover: str, outreach: str, review: list[str]) -> Group:
-    locked = t == "A"
     return Group(f"tier_{t.lower()}", f"Tier {t}", (
         Field(T, f"tiers.{t}.description", "text", "Description", default=desc),
         Field(T, f"tiers.{t}.auto_submit", "switch", "Auto-submit when you run Apply", default=auto,
-              locked=locked, note="Tier A is never auto-submitted, whatever the file says." if locked else "",
               help="Only after QA passes, on an allowed ATS, with a pass safety verdict."),
         Field(T, f"tiers.{t}.cover_letter", "select", "Cover letter", default=cover,
               options=("always", "if_required")),
@@ -274,6 +272,13 @@ SECTIONS: tuple[Section, ...] = (
                    "postdoc", "chief"]),
             _num(T, "seniority.max_years_required", "Most years of experience a role may require", 3, hi=30,
                  unit="years", help="score-job skips a posting that requires more (checked in code)."),
+            _switch(T, "seniority.pay.enabled", "Use pay as a seniority signal", True, recommended=True,
+                    help="High pay marks a posting senior unless it has an early-career marker. The company "
+                         "comparison only counts when the posting states no years."),
+            _num(T, "seniority.pay.company_ratio", "Pay above the company's new-grad pay by", 1.4, lo=1, hi=5,
+                 integer=False, step=0.1, unit="x", help="Compared with the company's early-career postings."),
+            _num(T, "seniority.pay.max_salary_min", "Skip when the minimum pay is at least",
+                 220000, hi=2_000_000, unit="USD", help="Hard ceiling at every company; new-grad postings are exempt."),
             _tags(T, "categories.primary", "Primary categories",
                   ["swe_backend", "swe_fullstack", "data_engineering", "swe_platform"],
                   help="Category ids from categories.yaml.", options_from="categories"),
@@ -380,7 +385,7 @@ SECTIONS: tuple[Section, ...] = (
     Section("companies", "Companies", (
         Group("dream", "Dream companies", (
             _tags(C, "dream_list", "Dream companies", None, personal=True,
-                  help="Tier A: full prep, you submit, outreach first."),
+                  help="Tier A: full prep, outreach first; submit follows auto-submit rules (add tier_a to manual to keep it yours)."),
         )),
         Group("blocklist", "Never apply", (
             _tags(C, "blocklist.companies", "Companies", None, personal=True,
@@ -470,12 +475,19 @@ SECTIONS: tuple[Section, ...] = (
                  help="2 = retry once."),
             _switch(P, "runs.retry.action_item", "Then add an Action Item", policy.DEFAULT_RETRY["action_item"]),
         ), advanced=True),
+        Group("stuck", "Stuck applications", (  # values mirror careeros.runs.stuck.DEFAULT (test pins them)
+            _num(P, "runs.stuck.max_retries", "Automatic retries", 3, lo=1,
+                 help="A job stopped by a passing problem goes back in line this many times."),
+            _num(P, "runs.stuck.backoff_hours", "Wait before the first retry", 12, unit="hours",
+                 help="Doubles after each retry."),
+            _num(P, "runs.stuck.alert_days", "Warn after", 2, lo=1, unit="days",
+                 help="A ready job waiting this long with no retry and no Action Item shows in doctor."),
+        ), advanced=True),
         Group("prepare", "Prepare", (
             _switch(P, "runs.prepare.stop_at_daily_cap", "Stop preparing at today's apply cap", True),
         )),
         Group("auto_submit", "Auto-submit", (
             NEVER_APPLY,
-            TIER_A,
             Field(P, "runs.auto_submit.enabled", "switch", "Scheduled runs may submit", default=AS["enabled"],
                   readonly=True, note="Runs never apply in this version."),
             Field(P, "runs.auto_submit.allow", "rule_list", "Allowed", default=AS["allow"], pattern=_AUTO_TOKEN,
@@ -508,6 +520,9 @@ SECTIONS: tuple[Section, ...] = (
                   check=_schedule_check("score")),
             Field(P, "schedule.jobs.prepare", "schedule", "Prepare", default=JOBS["prepare"],
                   check=_schedule_check("prepare"), help="Never applies."),
+            Field(P, "schedule.jobs.apply", "schedule", "Apply", default=JOBS["apply"],
+                  check=_schedule_check("apply"),
+                  help="Off by default. Submits today's remaining cap of ready jobs; auto-submit rules decide each one."),
             Field(P, "schedule.jobs.prune", "schedule", "Prune", default=JOBS["prune"],
                   check=_schedule_check("prune")),
             _num(P, "schedule.tick_minutes", "Check every", 15, lo=1, unit="min"),
@@ -599,9 +614,12 @@ SECTIONS: tuple[Section, ...] = (
 
 # Example config keys with no form control, and why. The coverage test fails on any key that is in neither.
 NOT_IN_UI: dict[tuple[str, str], str] = {
+    (P, "llm.models"): "Model per step: change it only after comparing scores with the current model.",
     (P, "follow_ups.after_days"): "Chat-set nudge delay (days before a follow-up Action Item); default 2 is fine.",
     (P, "follow_ups.second_after_days"): "Chat-set second follow-up delay; default 0 (one follow-up per cold contact).",
     (P, "follow_ups.reach_out_window_days"): "Chat-set window (days) for the reach-out nag; default 14 is fine.",
+    (P, "workday"): "Workday fetch pacing (TODO.md gap 13); defaults are safe, chat-edited if Workday still answers 429.",
+    (P, "referral_first"): "Chat-set (say \"stop referral asks\"); default: on.",
     (T, "volume.season_multiplier"): "Named hiring-season windows (list); chat-edited.",
     (P, "runs.ranking.fresh_boost"): "Chat-set; default 20 is fine.",
     (P, "runs.ranking.fresh_boost_hours"): "Chat-set; default 72 is fine.",
@@ -611,13 +629,14 @@ NOT_IN_UI: dict[tuple[str, str], str] = {
     (P, "runs.ranking.age_bucket_days"): "Chat-set; default 1 (newest post day first) is the freshness-first rule.",
     (P, "runs.ranking.urgent_post_days"): "Chat-set; default 3 is fine.",
     (P, "notify.day_one_hours"): "Chat-set; default 24 is fine.",
+    (P, "notify.day_one_email"): "Chat-set; default true is fine.",
     (P, "notify.enabled"): "Set up with `careeros notify setup` (needs a Keychain password); not a UI toggle.",
     (P, "notify.digest"): "Chat-set (daily, weekly or off); default daily is fine.",
     (P, "notify.weekly_day"): "Chat-set weekday for the weekly digest.",
     (P, "notify.every_days"): "Chat-set: email the digest every N days instead of daily/weekly.",
     (P, "notify.section_max"): "Chat-set: most rows per digest section before \"+N more\" (default 5).",
-    (P, "notify.apply_max"): "Chat-set: most jobs listed under Apply to these (default 10).",
     (P, "notify.deadline_days"): "Chat-set: days ahead the digest lists deadlines (default 7).",
+    (P, "notify.moved_forward_days"): "Chat-set: days back the digest's \"You moved forward\" section looks (default 7).",
     (P, "notify.urgent"): "Chat-set: whether rare urgent emails are sent at all.",
     (P, "notify.email"): "Personal address, set in `careeros notify setup` / the YAML.",
     (P, "notify.send_at"): "Chat-set digest time; default 08:00 is fine.",
@@ -628,6 +647,11 @@ NOT_IN_UI: dict[tuple[str, str], str] = {
     (P, "telemetry.digest"): "Developer digest cadence (off | daily | weekly); chat-set.",
     (P, "telemetry.weekly_day"): "Developer digest weekday; chat-set.",
     (P, "telemetry.top"): "Developer digest rows per section (default 10); chat-set.",
+    (P, "telemetry.retro_every"): "Process retro: new applications between retros (default 10); chat-set.",
+    (P, "telemetry.retro_window_days"): "Process retro look-back days (default 14); chat-set.",
+    (P, "telemetry.confirm_after_days"): "Process retro: days before a missing confirmation email counts (default 2); chat-set.",
+    (P, "telemetry.scout_runs"): "Developer digest: scout runs looked at for failing sources (default 20); chat-set.",
+    (P, "telemetry.scout_streak"): "Developer digest: failures in a row that rank a scout source first (default 3); chat-set.",
     ("companies", "referral_strength"): "Per-company map; set in chat or the YAML (yield model referral lift).",
     ("targets", "goal"): "Yield-model goal; set in chat or the YAML until the onboarding command exists.",
     (P, "paths.jobs_dir"): "Data location; changing it moves where every job is read and written.",

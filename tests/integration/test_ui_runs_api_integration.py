@@ -144,7 +144,7 @@ def test_queue_ranks_with_reason_chips(client, data):
 def test_schedule_status(client, fakes):
     s = client.get("/api/schedule").json()
     assert s["installed"] is False and s["loaded"] is False
-    assert [j["kind"] for j in s["jobs"]] == ["scout", "scout_targets", "inbox_sync", "score", "prepare", "prune"]
+    assert [j["kind"] for j in s["jobs"]] == ["scout", "scout_targets", "inbox_sync", "score", "prepare", "apply", "prune"]
     assert s["inbox_ready"] is False
 
 
@@ -342,29 +342,8 @@ def test_validation_errors_do_not_echo_a_whole_body(client):
     assert "x" * 100 not in r.text and "…" in r.text
 
 
-def test_refused_job_run_leaves_the_job_unticked(client, data, fakes):
-    """Review #150 [2]: `run --job` ticks the job only when the runner accepts it; a 409 changes nothing."""
-    from careeros.store import Store
-
-    jid, store = data["jobs"]["queued"], Store(data["settings"])
-    store.set_selected([jid], False)
-    from careeros.runs.runner import JobNotRunnable
-
-    with pytest.raises(JobNotRunnable, match="queued"):  # the API maps it to 409
-        fakes.factory(data["settings"]).start("prepare", job_id=jid)
-    assert not store.is_selected(jid) and fakes.spawned == []
-    store.set_selected([jid], True)  # a job the user ticked stays ticked
-    with pytest.raises(JobNotRunnable):
-        fakes.factory(data["settings"]).start("prepare", job_id=jid)
-    assert store.is_selected(jid)
-
-
-def test_jobs_score_starts_one_unticked_score_run_E2E_017_04(client, fakes, data):
-    from careeros.store import Store
-
-    store = Store(data["settings"])
+def test_jobs_score_starts_one_score_run_E2E_017_04(client, fakes, data):
     ids = [data["jobs"]["found"]]
-    store.set_selected(ids, False)
     r = client.post("/api/jobs/score", json={"job_ids": ids}, headers=W)
     assert r.status_code == 200, r.text
     body = r.json()
@@ -372,7 +351,6 @@ def test_jobs_score_starts_one_unticked_score_run_E2E_017_04(client, fakes, data
     cmd = fakes.spawned[0]
     assert cmd[-1] == "--json" and cmd[cmd.index("score") + 1:].count("--job") == len(ids)
     assert body["run_id"] in cmd
-    assert not any(store.is_selected(j) for j in ids)
 
 
 def test_jobs_score_unknown_id_is_404_and_starts_nothing_E2E_017_04(client, fakes):

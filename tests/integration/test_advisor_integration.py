@@ -105,3 +105,21 @@ def test_apply_writes_a_key_the_file_does_not_have_yet(temp_root, home):
     r = cli(temp_root, home, "advise", "apply", "tighten-unprepared_posting_days")
     assert r.returncode == 0, r.stderr
     assert yaml.safe_load(cfg.read_text())["retention"]["unprepared_posting_days"] == 60
+
+
+def test_resume_questions_end_to_end(temp_root, home):
+    min_fit = float(yaml.safe_load((temp_root / "config" / "targets.yaml").read_text())["thresholds"]["min_fit_to_prepare"])
+    jobs = {"p1": {"decision": "prepare", "fit": 85, "missing_skills": ["Rust", "Python"]},
+            "p2": {"decision": "prepare", "fit": 80, "missing_skills": ["rust"]},
+            "s1": {"decision": "skip", "skip_reason": "below_min_fit", "fit": min_fit - 5, "missing_skills": ["dbt"]},
+            "s2": {"decision": "skip", "skip_reason": "below_min_fit", "fit": 5, "missing_skills": ["Haskell"]}}
+    for jid, s in jobs.items():
+        (temp_root / "data" / "jobs" / jid).mkdir(parents=True)
+        (temp_root / "data" / "jobs" / jid / "score.json").write_text(json.dumps(s))
+    r = cli(temp_root, home, "resume", "questions")
+    assert r.returncode == 0, r.stderr
+    assert "1. Have you used Rust at work or in a project? 2 postings ask for it." in r.stdout
+    assert "2. Have you used dbt" in r.stdout and "1 skipped just under the fit bar" in r.stdout
+    assert "Python" not in r.stdout and "Haskell" not in r.stdout  # evidenced; not a near miss
+    j = json.loads(cli(temp_root, home, "resume", "questions", "--json").stdout)
+    assert [q["skill"] for q in j["questions"]] == ["Rust", "dbt"]

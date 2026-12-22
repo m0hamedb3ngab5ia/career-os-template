@@ -117,6 +117,7 @@
     "error": null,
     "last_tick": null,
     "next": {
+      "apply": null,
       "inbox_sync": null,
       "prepare": "2026-09-25T02:00:00+00:00",
       "prune": "2026-09-24T15:00:00+00:00",

@@ -21,14 +21,14 @@ SECTION_FILES = {"posting.json", "status.json", "score.json", "safety.json", "qa
                  "apply_session.json", "log.md"}
 # The documents Job detail shows prominently, in this order; every other file in the folder is under "All files".
 KEY_DOCUMENTS = ("resume.pdf", "cover_letter.pdf", "cover_letter.md", "resume.txt", "cover_letter.txt")
-# Excel-style column filters (docs/UI.md "Jobs"): value lists per column, min..max ranges, inclusive ISO date ranges.
+# Excel-style column filters (docs/_archive/UI.md "Jobs"): value lists per column, min..max ranges, inclusive ISO date ranges.
 # GET /api/jobs/facets counts a column's values under every other active filter.
 VALUE_COLUMNS = ("company", "location", "status", "tier", "category", "safety", "ats", "qa_passed")
 NUMBER_COLUMNS = ("fit", "qa_score")
 DATE_COLUMNS = ("found_at", "applied_at", "closes_at", "posted_at")
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 LIST_FIELDS = ("job_id", "company", "title", "location", "ats", "url", "category", "fit", "tier", "status", "safety",
-               "qa_passed", "qa_score", "found_at", "applied_at", "updated_at", "closes_at", "selected", "injection",
+               "qa_passed", "qa_score", "found_at", "applied_at", "updated_at", "closes_at", "injection",
                "prescore", "posted_at")
 
 
@@ -53,7 +53,6 @@ class JobRow(TypedDict):
     applied_at: str | None
     updated_at: str | None
     closes_at: str | None
-    selected: int | None     # REQ-104: 1 = ticked for prepare/apply (a missing flag counts as ticked)
     injection: str | None    # REQ-109: uncleared injection reasons; None = not flagged or "I checked it"
     prescore: int | None     # REQ-133: keyword pre-score 0-100 ("Quick match"), not the fit score
     posted_at: str | None    # YYYY-MM-DD the employer posted it (ATS first-published / posted date); None = unknown
@@ -151,7 +150,9 @@ def _order(sort: str) -> str:
     col = sort.lstrip("-")
     if col not in SORTS:
         raise ValueError(f"sort must be one of {', '.join(SORTS)} (prefix - for descending), got {sort!r}")
-    return f"({col} IS NULL), {col} {'DESC' if desc else 'ASC'}, company ASC, job_id ASC"
+    key = col if col != "fit" else (  # rank by pay: "fit" sorts by fit x pay factor (1.0 without targets.yaml `pay:`)
+        "fit * COALESCE(pay_factor((SELECT posting FROM candidates c WHERE c.job_id = jobs.job_id)), 1)")
+    return f"({col} IS NULL), {key} {'DESC' if desc else 'ASC'}, company ASC, job_id ASC"
 
 
 def _like(q: str) -> str:
@@ -159,13 +160,14 @@ def _like(q: str) -> str:
 
 
 # Jobs screen tabs (DEC-022, docs/product/09_ARCHITECTURE.md "Delta 2026-10-13" Buckets): key -> label.
-TABS = (("recommended", "Recommended"), ("inprogress", "In progress"), ("notscored", "Not scored"), ("saved", "Saved"), ("applied", "Applied"))
+TABS = (("recommended", "Recommended"), ("inprogress", "In progress"), ("notscored", "Not scored"), ("applied", "Applied"))
 APPLIED_STATUSES = ("applied", "screening", "interview", "offer")
 IN_PROGRESS = ("queued", "prepared", "needs_review")   # picked and being prepared, not applied yet
 AFTER_APPLY = (*APPLIED_STATUSES, "rejected", "withdrawn", "ghosted")   # Applied tab, incl. its Closed stage (Q-028)
 # Old tab keys (saved URLs) -> (new tab, extra clause): never a 400.
 OLD_TABS: dict[str, tuple[str, str | None, list[Any]]] = {
-    "active": ("recommended", None, []), "all": ("recommended", None, []),
+    "active": ("recommended", None, []), "saved": ("recommended", None, []),
+    "all": ("recommended", None, []),
     "tier_a": ("recommended", "tier = ?", ["A"]), "review": ("inprogress", None, [])}
 _NEXT_ACTION = ("(SELECT a.what FROM action_items a WHERE a.job_id = jobs.job_id AND a.done = 0 ORDER BY "
                 "CASE a.priority WHEN 'H' THEN 0 WHEN 'M' THEN 1 WHEN 'L' THEN 2 ELSE 3 END, a.created LIMIT 1)")
@@ -173,7 +175,7 @@ _NEXT_ACTION = ("(SELECT a.what FROM action_items a WHERE a.job_id = jobs.job_id
 EXPORT_COLUMNS = {"company": "Company", "title": "Role", "location": "Location", "tier": "Tier", "fit": "Fit",
                   "status": "Status", "safety": "Safety", "qa_score": "QA", "ats": "ATS", "found_at": "Found", "posted_at": "Posted",
                   "applied_at": "Applied", "next_action": "Next action", "category": "Category", "url": "URL",
-                  "closes_at": "Closes", "selected": "Pipeline"}
+                  "closes_at": "Closes"}
 DEFAULT_EXPORT = ("company", "title", "location", "tier", "fit", "status", "safety", "qa_score", "ats", "found_at",
                   "applied_at", "next_action", "url")
 MAX_EXPORT = 5000
@@ -203,14 +205,11 @@ def _tab_clause(tab: str | None, closed: list[str] | None) -> tuple[str | None, 
     applied, a_params = _in("status", AFTER_APPLY)
     if tab == "recommended":
         out, ex = _in("status", sorted({"skipped", *(closed or []), *AFTER_APPLY, *IN_PROGRESS}))
-        clause, params = f"fit IS NOT NULL AND selected = 0 AND (status IS NULL OR NOT {out})", ex
-    elif tab == "notscored":   # REQ-136: unscored, unticked, not skipped / applied / closed
+        clause, params = f"fit IS NOT NULL AND (status IS NULL OR NOT {out})", ex
+    elif tab == "notscored":   # REQ-136: unscored, not skipped / applied / closed
         out, ex = _in("status", sorted({"skipped", *(closed or []), *AFTER_APPLY, *IN_PROGRESS}))
-        clause, params = f"fit IS NULL AND selected = 0 AND (status IS NULL OR NOT {out})", ex
-    elif tab == "saved":
-        out, ex = _in("status", ("skipped", *AFTER_APPLY, *IN_PROGRESS))
-        clause, params = f"selected = 1 AND (status IS NULL OR NOT {out})", ex
-    elif tab == "inprogress":   # whatever the tick: a job being prepared is never a pick again
+        clause, params = f"fit IS NULL AND (status IS NULL OR NOT {out})", ex
+    elif tab == "inprogress":   # a job being prepared is never a pick again
         clause, params = _in("status", IN_PROGRESS)
     elif tab == "applied":
         clause, params = applied, a_params

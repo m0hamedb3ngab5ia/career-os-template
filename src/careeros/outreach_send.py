@@ -36,6 +36,50 @@ def check(d: dict[str, Any]) -> None:
         raise SendError(f"{d.get('contact')}: has not passed outreach QA ({'; '.join(d.get('qa_problems') or []) or 'run `careeros outreach qa`'})")
 
 
+HOLD_KIND = "unverified_address"
+
+
+def _hold(d: dict[str, Any], reason: str) -> None:
+    d.update(hold=True, hold_kind=HOLD_KIND, hold_reason=reason, linkedin_fallback=True)
+    raise SendError(f"{d.get('contact')}: held ({reason}); use the LinkedIn note/message instead")
+
+
+def require_verified(d: dict[str, Any], verify: Callable[[str], str | None], *, trusted: bool = False,
+                     pattern: str | None = None, learned_works: str | None = None) -> str | None:
+    """THE gate for an outreach address (every send, Gmail draft and `ready` stamp goes through it, user 2026-12-12:
+    49% of guessed addresses bounced). `to` is allowed only when it is (a) from a real source (`trusted`: seen on a
+    public page, or a Hunter/Apollo hit), (b) already verified for this draft, (c) in a pattern that delivered at
+    this domain (`pattern == learned_works`), or (d) Hunter says `valid` right now (one 0.5-credit check on this
+    address only; the verdict is cached on the draft, so an address is checked at most once). Anything else, and
+    any Hunter failure (no key, quota, network): the draft is held with `linkedin_fallback` and SendError is
+    raised; LinkedIn stays manual. Returns why it is allowed, or None when there is no address."""
+    to = d.get("to")
+    if d.get("hold_kind") == HOLD_KIND:  # our own hold: re-judge, a later delivery or a source may clear it
+        for k in ("hold", "hold_kind", "hold_reason", "linkedin_fallback"):
+            d.pop(k, None)
+    if not to:
+        return None
+    if trusted:
+        return "source"
+    if d.get("verified_to") == to:
+        return "hunter"
+    if pattern and pattern == learned_works:
+        return "delivered pattern"
+    checked = d.setdefault("hunter_checked", {})
+    if to not in checked:
+        status = verify(to)
+        if status is None:
+            _hold(d, f"unverified guess ({to}); Hunter unavailable, not sending to a guess")
+        checked[to] = status
+    status = checked[to]
+    if status == "valid":
+        d.update(verified_to=to, hunter_status=status)
+        return "hunter"
+    _hold(d, f"unverified guess: Hunter says {to} is {status}" if status != "invalid"
+          else f"Hunter: {to} is undeliverable")
+    return None
+
+
 def build_message(frm: str, d: dict[str, Any], resume: Path | None, name: str,
                   message_id: str | None = None) -> EmailMessage:
     """The email with the résumé attached. Refuses without the PDF: every draft says the résumé is attached."""

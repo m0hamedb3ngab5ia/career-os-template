@@ -159,22 +159,12 @@ export function useExportJobs() {
   return useMutation({ mutationFn: exportJobs });
 }
 
-/** REQ-104: bulk tick/untick for prepare/apply runs; the list refreshes at once (SSE also does). */
-export function useSelectJobs() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: { ids: string[]; selected: boolean }) => apiSend("POST", "/api/jobs/select", body),
-    // Returned, so the mutation stays pending (the tick stays optimistic) until the list has refetched.
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
-  });
-}
-
 export interface ScoreFailure { ids: string[]; message: string }
 interface ScoreState { runs: { runId: string; ids: string[] }[]; starting: string[]; failure: ScoreFailure | null }
 const SCORE_KEY = ["scoreJobs"];
 const NO_SCORE: ScoreState = { runs: [], starting: [], failure: null };
 
-/** REQ-137 Score now: one score run over exactly these jobs; never ticks them. Owns the "Scoring…" state: a job
+/** REQ-137 Score now: one score run over exactly these jobs. Owns the "Scoring…" state: a job
  * stays scoring until its run ends (polled, like useStepRun), then the list refreshes; a job the run did not score
  * (start refused, run failed or gone) comes back in `failure` so the caller can offer Retry. State lives in the
  * query cache, so leaving the page keeps watching. */

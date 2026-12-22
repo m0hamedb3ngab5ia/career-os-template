@@ -25,6 +25,7 @@ APOLLO_TITLES = ["recruiter", "technical recruiter", "talent acquisition", "univ
                  "engineering manager", "head of engineering"]
 PATTERNS = ("{first}.{last}", "{f}{last}", "{first}", "{first}{l}", "{first}{last}", "{first}_{last}", "{last}")
 HUNTER_URL = "https://api.hunter.io/v2/domain-search"
+HUNTER_VERIFY_URL = "https://api.hunter.io/v2/email-verifier"
 RECRUITER_RE = re.compile(r"recruit|talent|sourc", re.I)
 VERIFY_TIP = ("Manual check before sending: paste the address into a Gmail compose 'To' field; a profile photo or "
               "name card usually means a real Google Workspace account. Or search the exact address in quotes.")
@@ -102,9 +103,21 @@ def company_domain(s: Settings, company: str, posting_url: str = "") -> tuple[st
         return configured[0], "high"
     host = urllib.parse.urlparse(posting_url or "").hostname or ""
     d = registrable_domain(host) if host else ""
-    if d and d not in KNOWN_ATS_DOMAINS and d not in AGGREGATOR_DOMAINS:
+    if d and d not in KNOWN_ATS_DOMAINS and d not in AGGREGATOR_DOMAINS and not _board_host(d, posting_url, company):
         return d, "high"
     return normalize_company(company).replace(" ", "") + ".com", "low"
+
+
+def _names(text: str, company: str) -> bool:
+    words = _ascii_words(company)
+    return bool(words) and ("".join(words) in text or any(len(w) >= 4 and w in text for w in words))
+
+
+def _board_host(domain: str, url: str, company: str) -> bool:
+    """A job board missing from the ATS list (careers.<board>.com/careers/<company>/...): the path names the company,
+    the host does not. A brand or acronym host (itk.com/careers/...) stays the company's own."""
+    path = urllib.parse.urlparse(url).path.lower()
+    return not _names(domain.split(".")[0], company) and _names(path, company)
 
 
 def _http(url: str, headers: dict[str, str], body: str | None) -> str:
@@ -124,6 +137,16 @@ def hunter_domain_search(key: str, *, domain: str = "", company: str = "",
     q = {"limit": 10, **({"domain": domain} if domain else {"company": company})}
     try:
         return json.loads((fetch or _fetch)(f"{HUNTER_URL}?{urllib.parse.urlencode(q)}", key))["data"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def hunter_verify(key: str, addr: str, fetch: Callable[[str, str], str] | None = None) -> str | None:
+    """Hunter.io email-verifier status (valid|invalid|accept_all|webmail|disposable|unknown), 0.5 credit; None on any
+    error (quota, network, bad key). Hunter checks the mail server itself; we never probe an address."""
+    try:
+        url = f"{HUNTER_VERIFY_URL}?{urllib.parse.urlencode({'email': addr})}"
+        return str(json.loads((fetch or _fetch)(url, key))["data"]["status"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
 

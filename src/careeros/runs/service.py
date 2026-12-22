@@ -6,6 +6,8 @@
 - prepare runs: the company gate is checked before each call (a blocked job is passed over, not skipped: the
   skill would record the deferral itself), and with `runs.prepare.stop_at_daily_cap` the run stops once the jobs
   ready to submit (queued) reach today's daily apply cap: preparing more than can be sent today is wasted work.
+- board check (gap 10): batch prepare runs check each job is still on its Greenhouse/Ashby/Lever board just before
+  it takes a slot; gone = `skipped` (`closed:` note), unreachable = carry on (`board_check` below).
 - usage limit: with `runs.on_usage_limit: pause` a run that stops on usage_limit also pauses all runs (the same
   pause as `careeros run pause`) until the candidate runs `careeros run resume`; `stop` (Recommended) only stops.
 """
@@ -69,6 +71,102 @@ def gate_check(settings: Settings, warnings: list[str] | None = None,
     return check
 
 
+def _free_held_jobs(settings: Settings, warnings: list[str], echo: Callable[[str], None]) -> None:
+    """Before a prepare run: jobs held for a reason that is gone compete again (a company slot that opened, an
+    injection flag today's scan no longer raises). Nobody has to run a command for it. Never stops the run."""
+    from careeros.company_policy import requeue
+
+    for what, free in (("company slot open again", lambda: [r["job_id"] for r in requeue(settings)[0]]),
+                       ("injection flag lifted", Store(settings).rescan_injections)):
+        try:
+            if ids := free():
+                echo(f"    {what}: {', '.join(ids)}")
+        except Exception as e:  # noqa: BLE001 - a locked tracker must not cost the night's prepare run
+            warnings.append(f"warning: check for '{what}' failed: {type(e).__name__}: {e}"[:300])
+
+
+def _skip_too_senior(settings: Settings, warnings: list[str], echo: Callable[[str], None]) -> None:
+    """Before a prepare run: check scored jobs against today's years-of-experience rule, so one scored before the
+    filter learned a wording is never prepared. score.json is kept, and a skip the user undid is never repeated."""
+    from careeros.hard_filters import max_years, min_years_required
+    from careeros.tracker import set_status_both
+
+    store, cap = Store(settings), max_years(settings)
+    code = f"yoe_gt_{cap}"
+    for jid in store.iter_job_ids():
+        try:
+            st = store._read(jid, "status.json") or {}
+            if st.get("status") != "scored" or any(
+                    h.get("status") == "skipped" and "yoe_gt_" in str(h.get("note")) for h in st.get("history") or []):
+                continue
+            yrs = min_years_required((store._read(jid, "posting.json") or {}).get("description_text") or "")
+            if yrs is not None and yrs > cap:
+                set_status_both(settings, jid, "skipped", f"{code} (asks for {yrs}+ years, checked before prepare)")
+                echo(f"    {jid}: asks for {yrs}+ years, skipped")
+        except Exception as e:  # noqa: BLE001 - one bad job must not cost the night's prepare run
+            warnings.append(f"warning: years check failed for {jid}: {type(e).__name__}: {e}"[:300])
+
+
+GONE_NOTE = "closed: gone from its {ats} board {slug} (checked before prepare)"
+
+
+def board_job_ids(ats: str, slug: str) -> set[str] | None:
+    """The ats_job_ids a Greenhouse/Ashby/Lever board lists now; None for any other ATS. Network errors raise."""
+    from careeros.scout import ADAPTERS
+
+    if ats not in ("greenhouse", "ashby", "lever"):
+        return None
+    return {str(p.ats_job_id) for p in ADAPTERS[ats]().fetch({"slug": slug, "company": ""}) if p.ats_job_id}
+
+
+def board_check(settings: Settings, warnings: list[str]) -> tuple[Callable[[dict[str, Any]], str | None], dict[str, Any]]:
+    """Gap 10: just before a job takes a prepare slot, check its posting is still on its board (one fetch per
+    board per run). Gone -> `skipped` with a `closed:` note and the slot goes to the next job. Unreachable board,
+    unknown ATS, no slug, an EU-hosted board, an empty listing or an id Simplify could not read -> carry on: skip only when certain.
+    A closed skip the user undid is never repeated. Returns (pre_attempt check, telemetry counts)."""
+    from careeros.tracker import set_status_both
+
+    store, boards = Store(settings), {}
+    stats: dict[str, Any] = {"checked": 0, "gone": 0, "unknown": 0, "gone_pct": 0.0}  # live: run.json holds it
+
+    def check(item: dict[str, Any]) -> str | None:
+        stats["checked"] += 1
+        try:
+            return _check(item)
+        finally:
+            stats["gone_pct"] = round(100 * stats["gone"] / stats["checked"], 1)
+
+    def _check(item: dict[str, Any]) -> str | None:
+        jid = item["job_id"]
+        p = store._read(jid, "posting.json") or {}
+        hist = (store._read(jid, "status.json") or {}).get("history") or []
+        ats, slug, aid = p.get("ats") or "", p.get("source_slug") or "", str(p.get("ats_job_id") or "")
+        raw = p.get("raw") or {}
+        eu = ".eu." in str(p.get("url") or "")  # EU boards: the adapters read the US API, a miss there proves nothing
+        if (eu or not (ats and slug and aid) or aid == str(raw.get("simplify_id") or "")
+                or any(h.get("status") == "skipped" and "checked before prepare" in str(h.get("note"))
+                       and str(h.get("note")).startswith("closed:") for h in hist)):
+            stats["unknown"] += 1
+            return None
+        key = (ats, slug)
+        if key not in boards:
+            try:
+                boards[key] = board_job_ids(ats, slug) or None  # empty listing: a glitch, not proof
+            except Exception as e:  # noqa: BLE001 - a network error never blocks preparing
+                boards[key] = None
+                warnings.append(f"warning: board check failed for {ats}/{slug}: {type(e).__name__}: {e}"[:300])
+        if boards[key] is None:
+            stats["unknown"] += 1
+            return None
+        if aid in boards[key]:
+            return None
+        stats["gone"] += 1
+        set_status_both(settings, jid, "skipped", GONE_NOTE.format(ats=ats, slug=slug)[:200])
+        return f"posting gone from its {ats} board"
+
+    return check, stats
+
+
 def _selectable(settings: Settings, kind: str, job_id: str) -> bool:
     from careeros import untrusted
     from careeros.runs.runner import eligibility, prepared_ok
@@ -76,8 +174,7 @@ def _selectable(settings: Settings, kind: str, job_id: str) -> bool:
     store = Store(settings)
     score = store._read(job_id, "score.json") or {}
     return eligibility(kind, store.get_status(job_id) or "found", (store.job_dir(job_id) / "score.json").exists(),
-                       score, prepared_ok(settings, store, job_id, kind), injection=untrusted.blocked(store.load_flags(job_id)),
-                       selected=store.is_selected(job_id)) is None
+                       score, prepared_ok(settings, store, job_id, kind), injection=untrusted.blocked(store.load_flags(job_id))) is None
 
 
 def daily_cap_stop(settings: Settings) -> Callable[..., tuple[str, str] | None]:
@@ -185,10 +282,21 @@ def run_batch(settings: Settings, kind: str, budget: Budget, *, cfg: RunsConfig 
 
     extra_stop = None
     pre_attempt = None
+    board_stats: dict[str, Any] | None = None
     warnings: list[str] = []
     if kind in ("prepare", "apply"):
         pre_attempt = gate_check(settings, warnings, echo)
     if kind == "prepare":
+        if not job_ids and not dry_run:
+            _free_held_jobs(settings, warnings, echo)
+            _skip_too_senior(settings, warnings, echo)
+            # ponytail: the fetch runs inside the runner's mutex (pre_attempt), so with parallel prepare a slow board
+            # (20 s timeout, 1 retry) delays other workers' status writes once per board per run; move it out if that bites
+            on_board, board_stats = board_check(settings, warnings)
+            gate = pre_attempt
+
+            def pre_attempt(item: dict[str, Any]) -> str | None:  # noqa: F811 - company gate first, then the board
+                return gate(item) or on_board(item)
         if load_prepare_config(cfg.raw)["stop_at_daily_cap"]:
             extra_stop = daily_cap_stop(settings)
     daily = kind == "score" and not job_ids  # REQ-135: --job / Score now neither count nor stop at the caps
@@ -214,7 +322,8 @@ def run_batch(settings: Settings, kind: str, budget: Budget, *, cfg: RunsConfig 
                       doctor=doctor, now=now, clock=clock, cancel=cancel, echo=echo,
                       retry_ids=fails.retry_ids(kind, max_attempts), skip_ids=fails.exhausted(kind, max_attempts),
                       extra_stop=extra_stop, after_attempt=after, pre_attempt=pre_attempt,
-                      run_fields={"daily_scoring": True} if daily else None,  # saved even if the run raises
+                      run_fields={"daily_scoring": True} if daily else  # saved even if the run raises
+                      ({"board_check": board_stats} if board_stats is not None else None),
                       finalize=lambda r: pause_after_usage_limit(settings, cfg, r, now()),
                       job_ids=job_ids, force=force, run_id=run_id, force_tailor=force_tailor)
     if daily and dry_run:

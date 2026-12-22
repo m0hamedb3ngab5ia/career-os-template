@@ -52,7 +52,11 @@ def _readiness_off(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _temp_home(tmp_path_factory, monkeypatch):
-    """Tests never read the developer's $HOME (e.g. the default `~/.careeros/credentials.yaml`)."""
+    """Tests never read the developer's $HOME (e.g. the default `~/.careeros/credentials.yaml`). Playwright still
+    finds the installed browsers: its cache path follows $HOME unless PLAYWRIGHT_BROWSERS_PATH is set."""
+    if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
+        cache = Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache") / "ms-playwright"
+        monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(cache))
     monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
 
 

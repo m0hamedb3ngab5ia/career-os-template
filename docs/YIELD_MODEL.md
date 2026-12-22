@@ -38,7 +38,7 @@ so good weeks don't overcommit.
 - Contact refresh: `P(usable) · q_ask · max_j(p_ref,j − p_cold,j)` over that company's open jobs (best one;
   one application per company rule). P(usable) half-life by tie: former colleague/classmate 730 d, met once 180 d.
 - All outreach stays draft-only; the user sends. Contacts already connected on LinkedIn stay manual-tailor
-  (`outreach.py`). Tier A never submitted.
+  (`outreach.py`).
 
 v1 in practice = a fixed tier order inside `runs/ranking.py`:
 1. referral ask at a company with an open job at fit ≥70 and a warm contact;

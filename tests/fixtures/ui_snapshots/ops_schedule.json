@@ -76,6 +76,19 @@
       "preset": null
     },
     {
+      "at": [
+        "03:00"
+      ],
+      "claude": true,
+      "enabled": false,
+      "every_minutes": null,
+      "kind": "apply",
+      "last_run": null,
+      "last_status": null,
+      "next": null,
+      "preset": null
+    },
+    {
       "at": [],
       "claude": false,
       "enabled": true,

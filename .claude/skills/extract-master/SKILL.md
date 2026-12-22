@@ -37,7 +37,7 @@ Start from the current master.yaml, keep its layout, and change only what the r�
   refused by the CLI.
 - Never invent bullets, employers, tools or outcomes. Keep `identity` unless the résumé clearly differs.
 - Keep bullets that are in master.yaml but not on the résumé (master.yaml may hold more than one page fits).
-- Leave `metric_questions`, `resume_pin`, narratives and skills not on the résumé untouched.
+- Leave `metric_questions`, `resume_pin`, `group`, narratives and skills not on the résumé untouched.
 
 Write the whole file to a temp path (e.g. `/tmp/master.proposed.<pid>.yaml`).
 
