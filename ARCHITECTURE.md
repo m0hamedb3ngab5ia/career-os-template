@@ -124,8 +124,7 @@ Per-job override possible via tracker `Override` column.
 
 Dream-list jobs apply like any other; a **referral ask** is raised in parallel (`src/careeros/referral_first.py`,
 `pipeline.yaml: referral_first`): a LinkedIn people-search link plus known names, state in `data/jobs/<id>/referral.json`.
-Only `careeros referral got` holds a job from the apply run. Sends stay the candidate's. Research:
-`docs/research/referral-first.md`.
+Only `careeros referral got` holds a job from the apply run. Sends stay the candidate's.
 
 ## Where the LLM runs
 

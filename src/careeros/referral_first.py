@@ -1,4 +1,4 @@
-"""Referral asks for dream-list jobs (user 2026-12-14: apply now). Research: docs/research/referral-first.md.
+"""Referral asks for dream-list jobs (user 2026-12-14: apply now).
 
 A dream job applies like any other (same auto-submit rules, gates and preflight). The same day, in parallel, `tick`
 raises one `referral` Action Item: a LinkedIn people search (1st degree, that company) plus any known names (old-format
