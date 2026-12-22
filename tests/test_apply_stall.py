@@ -133,7 +133,7 @@ def test_invoke_kills_a_looping_session(tmp_path):
 
 
 def test_a_stalled_apply_moves_the_job_to_manual_with_a_blocker_and_the_run_goes_on(settings):
-    from tests.test_runs_runner import NOW, Clock, _prepared, add_job, cfg_of
+    from test_runs_runner import NOW, Clock, _prepared, add_job, cfg_of
     from careeros.runs.config import budget_for
     from careeros.runs.runner import execute_run
     from careeros.store import Store
