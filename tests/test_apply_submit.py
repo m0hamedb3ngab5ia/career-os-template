@@ -644,3 +644,26 @@ def test_click_guard_refuses_at_the_daily_cap(real_root):
     with pytest.raises(RuntimeError, match="daily cap reached"):
         s.mark_submit_clicked(jd)
     assert not ApplySession.already_submitted(jd)
+
+
+@pytest.mark.submit_recheck
+def test_click_guard_refuses_when_the_company_gate_blocks(real_root):
+    store, jd = _staged(real_root)
+    real_root.targets["volume"].update(max_applications_per_day=50, season_multiplier={}, max_per_company_per_90_days=1)
+    _applied_today(store, "other1", "Acme")
+    with pytest.raises(RuntimeError, match="company gate: company_cap"):
+        ApplySession.start(JID, "greenhouse", auto_submit=True).mark_submit_clicked(jd)
+
+
+@pytest.mark.submit_recheck
+def test_click_guard_uses_the_active_root_not_a_config_next_to_the_jobs(real_root, monkeypatch):
+    """`init --link`: jobs live in a private folder that has its own config/, the tracker in the active root."""
+    _, jd = _staged(real_root)
+    near = jd.parents[2] / "config"
+    near.mkdir()
+    (near / "pipeline.yaml").write_text("{}")
+    asked = []
+    monkeypatch.setattr("careeros.config.Settings.load",
+                        classmethod(lambda cls, root=None: asked.append(root) or real_root))
+    ApplySession.start(JID, "greenhouse", auto_submit=True).mark_submit_clicked(jd)
+    assert asked[0] is None and len(asked) == 1

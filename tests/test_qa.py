@@ -1585,5 +1585,21 @@ def test_form_qa_ignores_outreach_and_trusts_stored_answers(tmp_path):
     d = yaml.safe_load(p.read_text())
     d["answers"].append({"key": "work_sample", "match": ["work sample"], "answer": "https://samples.example.org/demo"})
     p.write_text(yaml.safe_dump(d, sort_keys=False))
-    reasons = " ".join(run_deterministic(job, root, outreach=False)["fail_reasons"])
+    reasons = " ".join(run_deterministic(job, root, form_only=True)["fail_reasons"])
     assert "linkedin_note" not in reasons and "untrusted_content" not in reasons
+
+
+def test_form_qa_accepts_a_question_answered_since_on_another_job(tmp_path):
+    job = make_job(tmp_path, answers=[{"question": "Which office would you prefer?", "answer": None, "class": "unknown",
+                                       "needs_review": True}])
+    root = _root_with_terms(tmp_path, None)
+    p = root / "profile" / "standard_answers.yaml"
+    d = yaml.safe_load(p.read_text())
+    d["answers"].append({"key": "office", "match": ["which office"], "answer": "New York"})
+    p.write_text(yaml.safe_dump(d, sort_keys=False))
+    assert not by_name(run_deterministic(job, root), "standard_answers")["ok"]  # qa-review still has to fill it in
+    assert by_name(run_deterministic(job, root, form_only=True), "standard_answers")["ok"]
+    a = json.loads((job / "answers.json").read_text())
+    a[0]["answer"] = "Boston"  # a different answer did go on the form: still refused
+    (job / "answers.json").write_text(json.dumps(a))
+    assert not by_name(run_deterministic(job, root, form_only=True), "standard_answers")["ok"]

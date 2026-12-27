@@ -57,7 +57,7 @@ def _gates_now(store: Store, job_id: str) -> None:
     """QA re-run on the files as they are, then today's cap and the company gate. Raises Refused."""
     from careeros.qa import run_deterministic  # the saved verdict is only as good as the files are unchanged since
 
-    now = run_deterministic(store.job_dir(job_id), store.settings.root, outreach=False)
+    now = run_deterministic(store.job_dir(job_id), store.settings.root, form_only=True)
     if now.get("pass") is not True:
         raise Refused(f"qa fails now, whatever qa.json says: {'; '.join(now.get('fail_reasons') or [])[:300]}; "
                       "run qa-review again")
@@ -70,7 +70,10 @@ def recheck(job_dir: str | Path) -> None:
     from careeros.qa import find_root
 
     jd = Path(job_dir).resolve()
-    _gates_now(Store(Settings.load(find_root(jd)), jobs_dir=jd.parent), jd.name)
+    s = Settings.load()  # the active root, whose tracker has today's count; jobs_dir may sit in another folder with a config/
+    if s.paths["jobs_dir"].resolve() != jd.parent:
+        s = Settings.load(find_root(jd))
+    _gates_now(Store(s, jobs_dir=jd.parent), jd.name)
 
 
 def preflight(store: Store, job_id: str, approved: str, cdp: str, get: Callable[[str], Any] | None = None,

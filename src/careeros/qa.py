@@ -532,6 +532,7 @@ class Checker:
         self.confidential_path = prof_path.parent / "confidential_terms.yaml"
         sa_path = Path(paths.get("standard_answers", prof_path.parent / "standard_answers.yaml"))
         self.standard_answers_path = sa_path if sa_path.is_absolute() else root / sa_path
+        self.form_only = False  # see run_deterministic
         self.checks: list[dict[str, Any]] = []
         self.extras: dict[str, Any] = {"orphan_numbers": [], "unknown_tools": [], "banned_hits": []}
 
@@ -1306,6 +1307,8 @@ class Checker:
             if not isinstance(a, dict):
                 continue
             ans = a.get("answer")
+            if self.form_only and ans in (None, ""):
+                continue
             question = str(a.get("question") or "")
             hit = _standard_hit(question, self.standard_answers_path, patterns, company or None) if sa is not None else None
             if hit is not None:
@@ -1700,8 +1703,9 @@ def bullet_provenance(job_dir: str | Path, root: str | Path) -> dict[str, Any]:
     return rec
 
 
-def run_deterministic(job_dir: str | Path, root: str | Path | None = None, *, outreach: bool = True) -> dict[str, Any]:
-    """Every deterministic check. `outreach=False` leaves outreach.json out: it is not part of the application form."""
+def run_deterministic(job_dir: str | Path, root: str | Path | None = None, *, form_only: bool = False) -> dict[str, Any]:
+    """Every deterministic check. `form_only=True` is the re-check before a click: outreach.json is not part of the
+    form, and a question still unanswered in answers.json put nothing on it (its answer may have been learned since)."""
     job_dir = Path(job_dir)
     root_path = Path(root) if root else find_root(job_dir if job_dir.exists() else Path.cwd())
     if not job_dir.exists():
@@ -1715,7 +1719,8 @@ def run_deterministic(job_dir: str | Path, root: str | Path | None = None, *, ou
             "bullet_shape": [], "wrong_company_hits": [], "consistency": {}, "outreach_policy": {}, "pdf_fidelity": {},
         }
     ck = Checker(job_dir, root_path)
-    if not outreach:
+    ck.form_only = form_only
+    if form_only:
         ck.outreach_raw = ck.outreach = ck.outreach_error = None
         ck.artifacts["outreach.json"] = False
     return ck.run()
