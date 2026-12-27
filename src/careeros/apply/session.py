@@ -147,7 +147,8 @@ class ApplySession:
         first, so a crash after the click can never lead to a second one (see `already_submitted`).
 
         Raises RuntimeError when submit was already clicked (this session or any earlier one for the job)
-        or this session may neither auto-submit nor holds the user's approval (`approve_submit`).
+        or this session may neither auto-submit nor holds the user's approval (`approve_submit`), or when QA fails
+        on the files as they are now, today's cap is reached or the company gate blocks (`submit.recheck`).
         """
         if self.submit_clicked or self.already_submitted(job_dir):
             raise RuntimeError(f"refusing to click submit for {self.job_id}: submit already clicked")
@@ -156,6 +157,12 @@ class ApplySession:
         checks = [st for st in self.steps if st["action"] == "complete_check"]
         if checks and not checks[-1]["ok"]:
             raise RuntimeError(f"refusing to click submit for {self.job_id}: {checks[-1]['note']}")
+        from careeros.apply import submit  # imports this module
+
+        try:
+            submit.recheck(job_dir)
+        except submit.Refused as e:
+            raise RuntimeError(f"refusing to click submit for {self.job_id}: {e.reason}") from e
         self.submit_clicked = True
         self.step("submit_click", ok=True, note="submit clicked once")
         self._write(Path(job_dir))

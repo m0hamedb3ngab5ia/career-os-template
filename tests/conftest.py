@@ -51,6 +51,14 @@ def _readiness_off(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _submit_recheck_off(request, monkeypatch):
+    """`mark_submit_clicked` re-runs QA, cap and company gate on a real job in a real root. Tests with a bare job dir
+    skip that unless marked `submit_recheck`."""
+    if not request.node.get_closest_marker("submit_recheck"):
+        monkeypatch.setattr("careeros.apply.submit.recheck", lambda job_dir: None)
+
+
+@pytest.fixture(autouse=True)
 def _temp_home(tmp_path_factory, monkeypatch):
     """Tests never read the developer's $HOME (e.g. the default `~/.careeros/credentials.yaml`). Playwright still
     finds the installed browsers: its cache path follows $HOME unless PLAYWRIGHT_BROWSERS_PATH is set."""

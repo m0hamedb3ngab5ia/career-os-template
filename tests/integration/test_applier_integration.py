@@ -131,7 +131,8 @@ def test_crash_after_submit_click_blocks_rerun(tmp_path: Path):
 
     job = tmp_path / "job"
     env = {"PYTHONPATH": str(ROOT / "src"), "HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
-    crash = ("import os, sys; from careeros.apply.session import ApplySession as S; "
+    crash = ("import os, sys; from careeros.apply import submit; submit.recheck = lambda jd: None; "
+             "from careeros.apply.session import ApplySession as S; "
              "s = S.start('j', 'greenhouse', tier='B', auto_submit=True); s.mark_submit_clicked(sys.argv[1]); os._exit(9)")
     assert subprocess.run([PY, "-c", crash, str(job)], env=env).returncode == 9
     check = "import sys; from careeros.apply.session import ApplySession as S; print(S.already_submitted(sys.argv[1]))"

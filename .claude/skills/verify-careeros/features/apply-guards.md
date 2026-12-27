@@ -30,7 +30,7 @@ grep -q '"source": "profile"' $EV/root/data/jobs/plan-1/fill_plan.json
 $V seed staged ok-1
 $V seed staged qa-bad --qa fail
 $V seed staged blocked-1 --verdict block
-$V seed staged twice-1
+$V seed staged twice-1 --company Globex   # its own company: the gate counts staged jobs too
 $V expect 2 "not staged" -- apply submit ok-1 --approved "yes submit it"
 # an answer the user gave after staging, and an outreach draft, never block the form
 $V co learn answer "Link to a work sample?" "https://samples.example.org/demo" --job ok-1
@@ -46,14 +46,12 @@ $V seed staged stale-1
 sed -i '' 's/2 million events/9 million events/' $EV/root/data/jobs/stale-1/resume.txt
 grep -q '"pass": true' $EV/root/data/jobs/stale-1/qa.json
 $V expect 2 "orphan numbers: 9" -- apply submit stale-1 --approved "yes submit it"
-# company gate, then the daily cap: one application already sent today
-$V seed staged gate-1 --company Hooli
-$V seed job sent-1 --company Hooli
-$V co job status sent-1 applied
-sed -i '' 's/max_per_company_per_90_days: .*/max_per_company_per_90_days: 1/' $EV/root/config/targets.yaml
-$V expect 2 "company gate: company_cap" -- apply submit gate-1 --approved "yes submit it"
-sed -i '' 's/max_applications_per_day: .*/max_applications_per_day: 1/' $EV/root/config/targets.yaml
-$V expect 2 "daily cap reached (1/1" -- apply submit ok-1 --approved "yes submit it"
+# the same check guards apply-job's own click: nothing recorded, nothing clicked
+$V expect 0 "refusing to click submit for stale-1: qa fails now" -- py -c 'from careeros.config import Settings; from careeros.store import Store; from careeros.apply.session import ApplySession as A
+jd=Store(Settings.load()).job_dir("stale-1")
+try: A("stale-1","greenhouse",auto_submit=True).mark_submit_clicked(jd); print("CLICK ALLOWED")
+except RuntimeError as e: print(e)'
+test ! -e $EV/root/data/jobs/stale-1/apply_session.json
 # never twice: record one click the way apply-job does, then reset the status by hand and try again
 $V expect 0 "submit already clicked" -- py -c 'from careeros.config import Settings; from careeros.store import Store; from careeros.apply.session import ApplySession as A
 jd=Store(Settings.load()).job_dir("twice-1"); A("twice-1","greenhouse",auto_submit=True).mark_submit_clicked(jd)
@@ -62,6 +60,14 @@ except RuntimeError as e: print(e)'
 $V co job status twice-1 queued
 grep -q '"status": "queued"' $EV/root/data/jobs/twice-1/status.json
 $V expect 2 "already submitted" -- apply submit twice-1 --approved "yes submit it"
+# company gate, then the daily cap: one application already sent today
+$V seed staged gate-1 --company Hooli
+$V seed job sent-1 --company Hooli
+$V co job status sent-1 applied
+sed -i '' 's/max_per_company_per_90_days: .*/max_per_company_per_90_days: 1/' $EV/root/config/targets.yaml
+$V expect 2 "company gate: company_cap" -- apply submit gate-1 --approved "yes submit it"
+sed -i '' 's/max_applications_per_day: .*/max_applications_per_day: 1/' $EV/root/config/targets.yaml
+$V expect 2 "daily cap reached (1/1" -- apply submit ok-1 --approved "yes submit it"
 $V expect 2 "status needs_review; not started" -- run apply --job ok-1
 $V seed job li-1 --company Initrode --url https://www.linkedin.com/jobs/view/42
 $V seed job gh-1 --company Hooli

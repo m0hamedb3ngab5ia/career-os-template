@@ -40,4 +40,5 @@ markers = [
     "integration: crosses a boundary (CLI subprocess, filesystem layout, workbook, recorded HTTP, PDF render, real YAML)",
     "live: calls the real `claude` CLI; skipped unless CAREEROS_LIVE_SMOKE=1",
     "readiness: keeps the apply readiness gate (REQ-103) on; other tests run with it off",
+    "submit_recheck: keeps the QA/cap/company re-check in mark_submit_clicked on; other tests run with it off",
 ]

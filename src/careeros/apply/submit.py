@@ -7,6 +7,7 @@ import re
 import time
 from contextlib import contextmanager
 from datetime import date
+from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from careeros.apply import browser
@@ -52,6 +53,26 @@ def _volume_gates(store: Store, job_id: str) -> None:
         raise Refused(f"company gate: {g['reason']} ({g['detail']})")
 
 
+def _gates_now(store: Store, job_id: str) -> None:
+    """QA re-run on the files as they are, then today's cap and the company gate. Raises Refused."""
+    from careeros.qa import run_deterministic  # the saved verdict is only as good as the files are unchanged since
+
+    now = run_deterministic(store.job_dir(job_id), store.settings.root, outreach=False)
+    if now.get("pass") is not True:
+        raise Refused(f"qa fails now, whatever qa.json says: {'; '.join(now.get('fail_reasons') or [])[:300]}; "
+                      "run qa-review again")
+    _volume_gates(store, job_id)
+
+
+def recheck(job_dir: str | Path) -> None:
+    """`_gates_now` for a job dir: ApplySession.mark_submit_clicked calls it, so no path can click without it."""
+    from careeros.config import Settings
+    from careeros.qa import find_root
+
+    jd = Path(job_dir).resolve()
+    _gates_now(Store(Settings.load(find_root(jd)), jobs_dir=jd.parent), jd.name)
+
+
 def preflight(store: Store, job_id: str, approved: str, cdp: str, get: Callable[[str], Any] | None = None,
               override: str | None = None) -> dict[str, Any]:
     """Every check before a click, in order; returns the staged tab record (application.json) or raises Refused.
@@ -66,13 +87,7 @@ def preflight(store: Store, job_id: str, approved: str, cdp: str, get: Callable[
     qa = store._read(job_id, "qa.json") or {}
     if not (qa.get("pass") is True and (qa.get("deterministic") or {}).get("pass") is True):
         raise Refused("qa not passed (qa.json pass and deterministic.pass must be true); never bypass qa-review")
-    from careeros.qa import run_deterministic  # the saved verdict is only as good as the files are unchanged since
-
-    now = run_deterministic(jd, store.settings.root, outreach=False)
-    if now.get("pass") is not True:
-        raise Refused(f"qa fails now, whatever qa.json says: {'; '.join(now.get('fail_reasons') or [])[:300]}; "
-                      "run qa-review again")
-    _volume_gates(store, job_id)
+    _gates_now(store, job_id)
     tier = override if str(override or "").upper() in ("A", "B", "C") else (store._read(job_id, "score.json") or {}).get("tier")
     verdict = (store._read(job_id, "safety.json") or {}).get("verdict")
     if verdict in ("block", "skip"):

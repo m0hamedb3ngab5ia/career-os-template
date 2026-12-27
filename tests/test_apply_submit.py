@@ -612,3 +612,35 @@ def test_tidy_late_confirmation_settles_the_session_and_closes_the_review_item(s
     sess = json.loads((jd / "apply_session.json").read_text())
     assert sess["outcome"] == "submitted" and sess["confirmation_text"]
     assert not [a for a in Tracker(settings=settings).list_action_items() if a.get("JobID") == JID]
+
+
+# --- the click guard itself: apply-job clicks by hand after mark_submit_clicked ---------------------------
+
+@pytest.fixture
+def real_root(settings, monkeypatch):
+    monkeypatch.setattr("careeros.config.Settings.load", classmethod(lambda cls, root=None: settings))
+    return settings
+
+
+@pytest.mark.submit_recheck
+def test_click_guard_refuses_when_qa_fails_now(real_root, qa_now):
+    _, jd = _staged(real_root)
+    qa_now.update({"pass": False, "fail_reasons": ["number_audit: orphan numbers: 9"]})
+    s = ApplySession.start(JID, "greenhouse", auto_submit=True)
+    with pytest.raises(RuntimeError, match="refusing to click submit.*orphan numbers: 9"):
+        s.mark_submit_clicked(jd)
+    assert not s.submit_clicked and not (jd / "apply_session.json").exists()  # nothing recorded: it may be retried
+    qa_now.update({"pass": True, "fail_reasons": []})
+    s.mark_submit_clicked(jd)
+    assert ApplySession.already_submitted(jd)
+
+
+@pytest.mark.submit_recheck
+def test_click_guard_refuses_at_the_daily_cap(real_root):
+    store, jd = _staged(real_root)
+    real_root.targets["volume"].update(max_applications_per_day=1, season_multiplier={})
+    _applied_today(store, "other1", "Globex")
+    s = ApplySession.start(JID, "greenhouse", auto_submit=True)
+    with pytest.raises(RuntimeError, match="daily cap reached"):
+        s.mark_submit_clicked(jd)
+    assert not ApplySession.already_submitted(jd)
