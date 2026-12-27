@@ -22,7 +22,7 @@ LIVE = [{"id": "T1", "type": "page", "url": "https://job-boards.example/acme/job
 def qa_now(monkeypatch):
     """What the QA re-run says; these jobs have no résumé files. test_reruns_the_real_qa uses the real one."""
     now = {"pass": True, "fail_reasons": []}
-    monkeypatch.setattr("careeros.qa.run_deterministic", lambda jd, root=None: now)
+    monkeypatch.setattr("careeros.qa.run_deterministic", lambda jd, root=None, **kw: now)
     return now
 
 

@@ -68,7 +68,7 @@ def preflight(store: Store, job_id: str, approved: str, cdp: str, get: Callable[
         raise Refused("qa not passed (qa.json pass and deterministic.pass must be true); never bypass qa-review")
     from careeros.qa import run_deterministic  # the saved verdict is only as good as the files are unchanged since
 
-    now = run_deterministic(jd, store.settings.root)
+    now = run_deterministic(jd, store.settings.root, outreach=False)
     if now.get("pass") is not True:
         raise Refused(f"qa fails now, whatever qa.json says: {'; '.join(now.get('fail_reasons') or [])[:300]}; "
                       "run qa-review again")

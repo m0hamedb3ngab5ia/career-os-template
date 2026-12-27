@@ -32,6 +32,11 @@ $V seed staged qa-bad --qa fail
 $V seed staged blocked-1 --verdict block
 $V seed staged twice-1
 $V expect 2 "not staged" -- apply submit ok-1 --approved "yes submit it"
+# an answer the user gave after staging, and an outreach draft, never block the form
+$V co learn answer "Link to a work sample?" "https://samples.example.org/demo" --job ok-1
+grep -q 'samples.example.org' $EV/root/data/jobs/ok-1/answers.json
+echo '{"drafts":[{"contact":"Sam Roe","channel":"linkedin","linkedin_note":"'$(printf 'x%.0s' $(seq 475))'"}]}' > $EV/root/data/jobs/ok-1/outreach.json
+$V expect 2 "not staged" -- apply submit ok-1 --approved "yes submit it"
 $V expect 2 "qa not passed" -- apply submit qa-bad --approved "yes submit it"
 $V expect 3 "safety verdict block" -- apply submit blocked-1 --approved "yes submit it"
 $V expect 2 "--approved is empty" -- apply submit ok-1 --approved "  "

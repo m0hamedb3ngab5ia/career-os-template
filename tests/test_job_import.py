@@ -132,8 +132,38 @@ def test_handshake_alert_maps_to_scout_job_url(settings):
 
 
 @pytest.mark.parametrize("url", ["https://www.linkedin.com/jobs/view/42", "https://linkedin.com/jobs/view/42",
-                                 "https://uk.LinkedIn.com/jobs/view/42", "https://lnkd.in/abc"])
+                                 "https://uk.LinkedIn.com/jobs/view/42", "https://lnkd.in/abc",
+                                 "https://www.linkedin.com./jobs/view/42", "https://www.linkedin.cn/jobs/view/42"])
 def test_linkedin_link_is_refused_without_fetching(settings, monkeypatch, url):
     monkeypatch.setattr(ji.requests, "get", lambda *a, **k: pytest.fail("fetched LinkedIn"))
     with pytest.raises(ji.ImportError_, match="LinkedIn is never opened"):
         ji.add_url(settings, url)
+
+
+def test_short_link_to_linkedin_is_refused_at_the_redirect(settings, monkeypatch):
+    seen = []
+
+    def get(url, **kw):
+        seen.append(url)
+        r = ji.requests.Response()
+        r.status_code, r.headers["location"] = 302, "https://www.linkedin.com/jobs/view/42"
+        assert kw["allow_redirects"] is False
+        return r
+
+    monkeypatch.setattr(ji.requests, "get", get)
+    with pytest.raises(ji.ImportError_, match="LinkedIn is never opened"):
+        ji.add_url(settings, "https://short.example/x")
+    assert seen == ["https://short.example/x"]
+
+
+def test_ordinary_redirect_is_followed(settings, monkeypatch):
+    def get(url, **kw):
+        r = ji.requests.Response()
+        if url.endswith("/old"):
+            r.status_code, r.headers["location"] = 301, "/new"
+        else:
+            r.status_code, r._content = 200, b"<title>Role | Acme</title>"
+        return r
+
+    monkeypatch.setattr(ji.requests, "get", get)
+    assert ji._get_html("https://careers.example.com/old") == "<title>Role | Acme</title>"

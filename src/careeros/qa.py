@@ -705,7 +705,11 @@ class Checker:
             return u.rstrip(".,;:!?/")
 
         # exact sets, never substrings: "x@example.com" must not pass because "alex@example.com" is known
-        known = " ".join(json.dumps(x, ensure_ascii=False) for x in (_load_yaml(self.prof_path), self.posting) if x)
+        try:  # answers the user gave (`learn answer`) are profile too
+            stored = _load_yaml(self.standard_answers_path) if self.standard_answers_path.exists() else None
+        except Exception:  # noqa: BLE001 - check_standard_answers reports the broken file
+            stored = None
+        known = " ".join(json.dumps(x, ensure_ascii=False) for x in (_load_yaml(self.prof_path), stored, self.posting) if x)
         known_low = re.sub(r"\s+", " ", known.lower())
         rx = dict(self._UNTRUSTED_RES)
         known_urls = {norm_url(m) for m in rx["url"].findall(known)}
@@ -1696,7 +1700,8 @@ def bullet_provenance(job_dir: str | Path, root: str | Path) -> dict[str, Any]:
     return rec
 
 
-def run_deterministic(job_dir: str | Path, root: str | Path | None = None) -> dict[str, Any]:
+def run_deterministic(job_dir: str | Path, root: str | Path | None = None, *, outreach: bool = True) -> dict[str, Any]:
+    """Every deterministic check. `outreach=False` leaves outreach.json out: it is not part of the application form."""
     job_dir = Path(job_dir)
     root_path = Path(root) if root else find_root(job_dir if job_dir.exists() else Path.cwd())
     if not job_dir.exists():
@@ -1709,7 +1714,11 @@ def run_deterministic(job_dir: str | Path, root: str | Path | None = None) -> di
             "untrusted_hits": [],
             "bullet_shape": [], "wrong_company_hits": [], "consistency": {}, "outreach_policy": {}, "pdf_fidelity": {},
         }
-    return Checker(job_dir, root_path).run()
+    ck = Checker(job_dir, root_path)
+    if not outreach:
+        ck.outreach_raw = ck.outreach = ck.outreach_error = None
+        ck.artifacts["outreach.json"] = False
+    return ck.run()
 
 
 def preflight_resume(qa_cfg: dict[str, Any], text: str, pdf: Path | None = None) -> dict[str, Any]:
