@@ -34,6 +34,17 @@ OUTSIDE = (("apply", "fill"), ("apply", "tidy"), ("notify", "setup"), ("notify",
 
 
 def refuse_outside(args):
+    # --root leaves the sandbox and --cdp picks a real browser; argparse also takes prefixes (--roo) and --root=X
+    for a in args:
+        name = a.split("=")[0]
+        if len(name) > 2 and any(o.startswith(name) for o in ("--root", "--cdp")):
+            die(f"refused: {a} would point careeros outside the sandbox")
+    if args[:1] == ["py"]:  # `py -m careeros.cli ...` is the same CLI
+        if args[1:2] != ["-m"] or args[2:3] not in (["careeros"], ["careeros.cli"]):
+            return
+        args = args[3:]
+    if args and args[0].startswith("-") and args[0] not in ("-h", "--help"):
+        die(f"refused: put the command first, not {args[0]}")  # a leading option would hide it from the list below
     hit = next((o for o in OUTSIDE if tuple(args[:len(o)]) == o), None)
     if not hit and tuple(args[:2]) == ("outreach", "send") and ("--yes" in args or "--followup" in args):
         hit = ("outreach", "send", "--yes")
@@ -77,8 +88,7 @@ def run(e, argv, quiet=False):
     """(exit code, combined output); everything is appended to $EV/transcript.txt."""
     if not (e / "root").is_dir():
         die("sandbox was cleaned; run `verify new`")
-    if argv[:1] != ["py"]:
-        refuse_outside(argv)
+    refuse_outside(argv)
     head = [python()] + (argv[1:] if argv[:1] == ["py"] else ["-m", "careeros.cli", *argv])
     r = subprocess.run(head, env=env(e), cwd=e / "root", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                        stdin=subprocess.DEVNULL, timeout=300)
