@@ -1,38 +1,39 @@
 # Jobs
 
-Table of every tracked posting; the user filters, exports and changes statuses.
+Every tracked posting in tabs: Recommended, In progress, Applied, Not scored.
 
 ## Sub-features
 
-- `jobs-list` table at `/jobs` (empty state title `No jobs here yet`).
-- `jobs-select` per-row checkbox (accessible name `Select <name>`), header `Select all shown jobs`.
-- `jobs-status` status per job via `careeros job status <id> <status>`; valid values: `STATUSES` in `src/careeros/models.py`.
-- `jobs-detail` `/jobs/<jobId>` cards (score, posting, documents, `Fill application`).
+- `jobs-tabs` an unscored posting is under `Not scored`; empty tabs say `No jobs here yet`.
+- `jobs-select` checkbox `Select <company>` shows `1 selected` (URL `?sel=`); nothing is stored.
 
 ## How to get to it (user POV)
 
-- Sidebar `Jobs`; header search `Search jobs and companies`.
+Sidebar `Jobs`.
 
-## Driving it (user mode, Playwright)
+## Driving it with drive.py
 
-Preconditions: baseline plus a seeded posting (scaffolding, removed by cleanup): `mkdir -p data/jobs/example-1 && sed 's/"_example"/"example-1"/' tests/fixtures/example_posting.json > data/jobs/example-1/posting.json` (ids starting with `_` are hidden), then restart the UI or run it with `--reindex`. Not yet proven; confirm the dir layout against `src/careeros/ui/services/jobs.py` `job_dir_for`.
+```bash
+V=.claude/skills/verify-careeros/scripts/verify
+$V new
+EV=$($V path)
+$V seed job ui-1
+$V ui start
+cat > $EV/jobs.py <<'X'
+import os
+from drive import session
+with session(os.environ["EV"]) as (page, step):
+    step("not scored", lambda: page.goto("/jobs?tab=notscored"), 'role=checkbox[name="Select Ledgerline"]')
+    step("tick", lambda: page.get_by_role("checkbox", name="Select Ledgerline").click(), "text=1 selected", click=True)
+X
+CAREEROS_VENV=${CAREEROS_VENV:-$(dirname $(git rev-parse --path-format=absolute --git-common-dir))/.venv}
+EV=$EV PYTHONPATH=.claude/skills/verify-careeros $CAREEROS_VENV/bin/python $EV/jobs.py
+$V clean
+```
 
-- **List.** `page.goto("/jobs")`; row `Ledgerline` appears. With a large table (~700+ rows) never target rows by position (`nth`, first row) or wait on the full list: fill `Search jobs and companies` with the company name first, then `get_by_role("checkbox", name="Select Ledgerline")` (accessible name) and `scroll_into_view_if_needed()`. (Unverified at 748 rows.)
-- **Select.** Click checkbox `Select ...`; `1 selected` shows (URL `?sel=`), used for export and Score now.
-- **Proof.** Page text + `1 selected` in the toolbar.
-
-## Driving it (dev mode, API)
-
-`curl -s 127.0.0.1:8799/api/jobs`; `careeros jobs list`.
-
-## UX checks
-
-- One obvious next action: open a job, then prepare (primary action obvious).
-- Selection state visible; bulk select labelled.
-- Empty state `No jobs here yet` offers the fix (scout/seed).
-- Checkbox and row targets large enough, keyboard reachable.
-- Steps to first value (TTV).
+Proof: `$EV/*-tick.png` and `steps.jsonl`.
 
 ## Gotchas
 
-- The offline copy has no scout data; do not run `careeros scout` (network).
+- Click the checkbox and wait for `1 selected`; Playwright's `.check()` can fail on this controlled checkbox.
+- `--reindex` is passed by `verify ui start`, so seeded jobs show.

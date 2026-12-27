@@ -1,37 +1,40 @@
 # Today
 
-The landing page: what needs the user now, running batches, the next step and recent runs.
+The landing page: what needs the user now, the season note and the weekly aim.
 
 ## Sub-features
 
-- `today-needs` task list (`Nothing needs you` when empty) with mark-done.
-- `today-next` next-step card (starts from readiness).
-- `today-runs` run status (`aria-label="Runs and pipeline"`), scout progress (`aria-label="Scout progress"`).
+- `today-needs` task cards with `Dismiss` (`Nothing needs you` when empty).
+- `today-summary` applications in progress, new matches, `All jobs`.
 
 ## How to get to it (user POV)
 
-- Open `/` or sidebar `Today`.
+Open `/` or sidebar `Today`.
 
-## Driving it (user mode, Playwright)
+## Driving it with drive.py
 
-Preconditions: baseline from `README.md`.
+```bash
+V=.claude/skills/verify-careeros/scripts/verify
+$V new
+EV=$($V path)
+$V co action add "verify task" --type other --needs anytime
+$V ui start
+cat > $EV/today.py <<'X'
+import os
+from drive import session
+with session(os.environ["EV"]) as (page, step):
+    step("today", lambda: page.goto("/"), "text=Verify task")
+    step("dismiss", lambda: page.get_by_role("button", name="Dismiss: A job").click(), "text=Nothing needs you", click=True)
+X
+CAREEROS_VENV=${CAREEROS_VENV:-$(dirname $(git rev-parse --path-format=absolute --git-common-dir))/.venv}
+EV=$EV PYTHONPATH=.claude/skills/verify-careeros $CAREEROS_VENV/bin/python $EV/today.py
+$V expect 0 "no open action items" -- action list
+$V clean
+```
 
-- **Load.** `page.goto("/")`, skip tour; heading `Today`.
-- **Seed a task.** `.venv/bin/careeros action add "verify task" --type <t> --needs anytime` (types: `ACTION_TYPES` in `src/careeros/models.py`), reload; task appears; `Mark done` circle moves it; `.../careeros action list` agrees. Not yet proven.
-- **Proof.** Page text + `GET /api/today` body.
-
-## Driving it (dev mode, API)
-
-`curl -s 127.0.0.1:8799/api/today`; seed with `careeros action add ...`; compare `careeros action list`.
-
-## UX checks
-
-- One obvious next action on the screen (P: primary action obvious).
-- Empty state says what to do, not just `Nothing needs you`.
-- Mark-done feedback is immediate.
-- Steps from open to first value (TTV): count clicks in `steps.jsonl`.
+Proof: `$EV/*-dismiss.png`, `steps.jsonl`, and the PASS line: the click closed the item on disk.
 
 ## Gotchas
 
-- Fresh copy has no tasks; the empty state is the baseline.
-- `action add` writes `data/`, removed by cleanup.
+- The dismiss button of an item with no job is labelled `Dismiss: A job`.
+- `drive.py` screenshots only after the expected text appears: a timeout leaves no picture of the failure.

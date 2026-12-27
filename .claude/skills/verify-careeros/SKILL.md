@@ -1,87 +1,50 @@
 ---
 name: verify-careeros
-description: Drive and prove the career-os local web UI (`careeros ui`, FastAPI + static bundle on 127.0.0.1) and its CLI on a disposable fictional-candidate copy. Use to confirm a change works in the real app (Today and Jobs only; everything else is chat and CLI, see docs/CHAT.md), not just in tests.
+description: Drive and prove career-os behaviour the way its user does (`careeros` CLI as chat runs it, plus the Today/Jobs web UI) on a disposable fictional candidate. Use after any change to scoring, résumé/QA, apply/submit, tracking, action items, digest, outreach or the UI, to prove it in the real app and not only in tests.
 ---
 
 # Verify career-os
 
-Surface: local web UI `careeros ui` (primary); CLI `careeros ...` (secondary, see CLAUDE.md Commands). Read `features/README.md`, then the feature file you need.
+Surface: mostly chat, which runs the `careeros` CLI and edits files; the web UI is a Today + Jobs dashboard. Read `features/README.md`, then the feature file you need. Run everything from the repo root of the checkout under test.
 
-Isolation: the user's real instance may run on port 8765. Never drive, curl-write or kill it. Use port **8799** only. Run from a checkout/worktree; the app root is `CAREEROS_ROOT` or the nearest ancestor with `config/` (so the checkout itself). `careeros init` copies `examples/` (fictional candidate "Alex Example") into gitignored `profile/ config/ data/` of that checkout. Never point `CAREEROS_ROOT` at a private repo.
+```bash
+V=.claude/skills/verify-careeros/scripts/verify   # $V --help lists every subcommand
+```
 
 ## Launch
 
-```bash
-W=$(git rev-parse --show-toplevel); cd $W
-PY=<path to a venv>/bin   # shared .venv, or: python3 -m venv .venv && .venv/bin/pip install -e ".[ui,test]" -q
-export PYTHONPATH=src CAREEROS_ROOT=$W      # worktree: shared .venv would import another checkout's src
-for d in profile config data CLAUDE.local.md; do [ -e $d ] && { echo "$d exists: use a fresh worktree (cleanup deletes it)"; exit 1; }; done
-$PY/careeros init                            # fictional example into the empty checkout
-EV=${TMPDIR:-/tmp}/verify-careeros/$(date +%Y%m%d-%H%M%S); mkdir -p $EV; echo $EV > $EV/../latest
-# PATH without `claude`: uploads/reviews must never spawn a real LLM run
-(PATH=/usr/bin:/bin nohup $PY/python -m careeros.cli ui --port 8799 --no-open >$EV/server.log 2>&1 & echo $! > $EV/pid)
-sleep 4; curl -s 127.0.0.1:8799/api/health      # ready: {"ok":true,"version":...}
-```
+`$V new` (or `$V new --filled`) builds a fresh sandbox outside the checkout: `careeros init` copies the fictional example there, and every command reads this checkout's `src/`, `templates/`, `examples/` (no copy of the code, so no stale proof). `--filled` swaps in a second fictional candidate so the apply readiness gate passes. UI: `$V ui start` / `$V ui stop` (port **8799**, never 8765, the user's own instance).
 
-Ready also = log line `careeros ui: http://127.0.0.1:8799`. Static bundle is committed (`src/careeros/ui/static`), no npm needed. Startup indexes jobs into `data/careeros.db` (disposable).
+Needs a venv with `pip install -e ".[ui,test]"` (found: `$CAREEROS_VENV`, `.venv`, or the main checkout's `.venv`); UI driving also needs `playwright install chromium`.
+
+Safety, built into the script: temporary `HOME`; HTTP to a dead proxy; `paths.apply_cdp` points nowhere (the default 127.0.0.1:9223 is the user's **real** apply browser, which `HOME` and `CAREEROS_ROOT` do not isolate); `claude` is a stub that logs to `$EV/claude-calls.log` and fails; `apply fill`, mail sends, `scout`, `tick`, `schedule` and similar are refused. Never run those around the script.
 
 ## Doctor
 
-Read-only; run first whenever anything looks off:
-
 ```bash
-$PY/careeros doctor --quiet | tail -3     # exit 1 + "example_data" FAILs is EXPECTED on the fictional copy; a Python traceback / "run careeros init" is not
-curl -s 127.0.0.1:8799/api/health         # ok:true, config_error:null
-lsof -nP -iTCP:8799 -sTCP:LISTEN          # PID must equal $(cat $EV/pid); else not ours: stop, do not drive
+$V co doctor --quiet | tail -3   # fictional copy: example_data FAILs and exit 1 are expected; a traceback is not
+$V ui start                      # prints /api/health ({"ok":true,...}); refuses if 8799 belongs to someone else
 ```
 
-## Modes
+## Drive
 
-- `user` (DEFAULT): act like a real user. Drive only the page (Playwright). API/disk only to seed data or check what was saved. Output: step/timing log + UX principle failures.
-- `dev`: straight to the API (`curl`, header `X-CareerOS: 1` on writes; reads open). Fast feedback on endpoints and side effects.
-
-Each `features/*.md` has both recipes. Data: fictional example (`careeros init`). Optionally point at your own private data dir (`careeros init --link <dir>` on a throwaway copy, never committed).
-
-## Drive (user mode)
-
-Playwright Python (`pip install -e '.[ui]'`, `playwright install chromium`): own headless chromium, never the in-app browser, never port 8765. Helper `drive.py` opens the page, records video + trace + one screenshot per step, and logs `steps.jsonl` (step, name, `app_ms` = action until expected selector visible + network idle, running click count, url). Agent think time is not app time.
-
-```bash
-PYTHONPATH=.claude/skills/verify-careeros $PY/python - <<X
-from drive import session
-with session("$EV") as (page, step):
-    step("open", lambda: page.goto("/jobs"), "text=Jobs")
-    step("today", lambda: page.goto("/"), "text=Today")
-X
-```
-
-The UI is a read-only dashboard (DEC-024): Today and Jobs (table, board, ticking). Résumé, profile, settings, runs and job-detail flows are chat/CLI: verify them with the `careeros` commands in docs/CHAT.md, not the browser. First visit may show a tour: `page.get_by_text("Skip tour").click()` when present. Prefer ARIA/visible text. `page.goto` takes root-relative paths (`base_url` is :8799). Routes: `/` Today, `/jobs`, `/jobs/<id>`, `/profile#resumes`, `/settings/<section>`, `/automation`, `/actions`, `/pipeline`. Run the step script per feature recipe, then read `$EV/steps.jsonl`, apply the feature's `## UX checks`, and report slow steps and principle failures (cite P-ids from the UX checklist).
-
-## Drive (dev mode)
-
-`curl` the endpoints in each feature's dev recipe; check disk effects. Say so in the proof: dev mode skips the page.
-
-LLM runs (review, extract-master, edit-resume / Apply comment, prepare, score) need `claude` headless. With `claude` off PATH, or example data still present, the run stops `stop_reason: doctor_failed`; the UI shows "The review failed. Retry review". Prove only deterministic parts; mark LLM steps "not proven (needs claude)".
+- CLI: `$V co ARGS` (the CLI); assertions: `$V expect <exit> "<text>" -- <args>` (exit 1 and prints the output when either differs; prove your expectation can fail if you write a new one). Python in the sandbox: `$V py ...`.
+- Seed data: `$V seed job ID`, `$V seed qa-job`, `$V seed staged ID` (see `--help`). Seeded files are scaffolding, not behaviour: never report them as proof.
+- UI: Playwright through `drive.py` (video, trace, one screenshot per step, `steps.jsonl`); recipes in `features/today.md`, `features/jobs.md`.
+- LLM skills (`/score-job`, `/tailor-resume`, `/qa-review`, `/prepare-job`, `/apply-job`, `/draft-outreach`) are **not proven** here. Report them as not proven; never stand in for them with a seeded file.
 
 ## Evidence
 
-Directory `$EV` (`$TMPDIR/verify-careeros/<timestamp>/`, outside the worktree, survives cleanup; `$EV/../latest` names it). Per proof: `server.log`, `steps.jsonl`, screenshots, `video/`, `trace-NN.zip` (user mode, one per session); curl bodies (`*.json`) (dev mode); `notes.md` with feature ID and entry point. Screenshots live only in `$EV`.
-
-Standards: exercise the real user path (UI route, real endpoint), not setters or test endpoints. Capture the action and the resulting state. Verify side effects on disk (e.g. `profile/resumes/<rid>/v1/{original.*,text.txt,ats.json}`) next to what the UI shows. Mocks only at production boundaries. `apply fill` is not a dry run: it opens Chromium and the network, so do not prove it here.
+`EV=$($V path)` is the run's directory under `$TMPDIR/verify-careeros/`: `transcript.txt` (every command, output, exit code), `results.txt` (PASS/FAIL lines), `server.log`, screenshots, `video/`, `trace-*.zip`, `steps.jsonl`, `claude-calls.log` (only if something tried to call an agent). Every `new` is a new directory (and drops the old pointer first), so old output is never this run's proof. A recipe assertion must be something only its action causes: check it by running the recipe with the action removed. Check side effects on disk under `$EV/root/data/` before `clean`; copy what you need next to the transcript. Each run's "latest" pointer is per checkout; set `CAREEROS_VERIFY_EV=<dir>` to pin one.
 
 ## Cleanup
 
 ```bash
-PID=$(cat $EV/pid)
-lsof -nP -iTCP:8799 -sTCP:LISTEN | grep -q " $PID " && kill $PID    # only the PID we started; never pkill
-sleep 2; lsof -nP -iTCP:8799 -sTCP:LISTEN | wc -l                  # expect 0
-rm -rf profile config data CLAUDE.local.md                           # created by init (Launch refused to start if they pre-existed)
-git status --short                                                   # expect clean (plus your intended edits)
-ls $EV                                                               # evidence still there
+$V clean            # stops only the UI this run started, deletes the sandbox, keeps the evidence
+ls $($V path)       # evidence still there
+git status --short  # only your intended edits
 ```
 
-Run cleanup after every failed attempt too. Do not remove `$EV`. 
+## What this cannot prove
 
-## Helpers
-
-`drive.py` only (user mode). Everything else is plain shell.
+Anything an agent writes (scores, résumé text, letters, the qa-review rubric), PDFs without `tectonic`, form filling or a real submit click (needs a live ATS and a browser), Gmail/Keychain/launchd/ntfy, and scout against real boards.

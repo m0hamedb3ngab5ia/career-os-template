@@ -43,6 +43,7 @@ A message starting `career-os digest:` was pasted from the email digest: do that
 
 ## Testing (TDD), required for every code PR
 Read `docs/TESTING.md` before writing or running tests (failing test first; unit vs integration; run commands). Bug → failing test first.
+- Behaviour change: prove it with the `verify-careeros` skill (sandboxed CLI/UI, fictional candidate) and update its feature file in the same PR.
 - Local full `.venv/bin/python -m pytest -q` is the gate before pushing a code PR. The private repo has no CI.
 
 ## Git / PR workflow
