@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Drive careeros from this checkout against a throwaway copy of the fictional candidate.
+
+  verify new [--filled]            fresh sandbox (--filled: passes the apply readiness gate, still fictional)
+  verify seed job ID [--company C] [--title T] [--url U]   one posting from tests/fixtures/example_posting.json
+  verify seed qa-job               job t1 whose resume/cover letter/answers pass the QA gate
+                                   (--example-identity: keep "Alex Example", the gate then fails)
+  verify seed staged ID [--qa fail] [--tier A|B] [--verdict pass|block]   what `apply fill` would leave, no browser
+  verify co ARGS...                run `careeros ARGS` in the sandbox
+  verify py ARGS...                run python in the sandbox
+  verify expect CODE TEXT -- ARGS  run `careeros ARGS` (or `py ...`); exit 1 unless exit code and text both match
+  verify ui start|stop             the web UI on 127.0.0.1:8799
+  verify path                      print the evidence dir ($EV); the sandbox is $EV/root
+  verify clean                     stop our UI, delete the sandbox, keep the evidence
+
+HOME is temporary, HTTP goes to a dead proxy, the apply-browser port points nowhere, `claude` is a stub that logs
+and fails, and commands that could reach outside anyway (apply fill, mail, scout, launchd...) are refused.
+Current sandbox = $CAREEROS_VERIFY_EV, else the last `new` run from this checkout.
+"""
+import argparse, json, os, shutil, signal, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[4]
+BASE = Path(tempfile.gettempdir()) / "verify-careeros"
+POINTER = BASE / f"latest-{str(REPO).strip('/').replace('/', '_')[-80:]}"
+PORT = 8799
+
+
+# Commands that can reach outside the sandbox whatever the env says (real apply browser on CDP 9223, SMTP/IMAP,
+# launchd, job boards). Refused here; never work around it.
+OUTSIDE = (("apply", "fill"), ("apply", "tidy"), ("notify", "setup"), ("notify", "test"), ("outreach", "emails"),
+           ("outreach", "panel"), ("scout",), ("tick",), ("schedule",), ("sync",), ("company", "find-board"),
+           ("run", "catch-up"), ("batch", "run"), ("batch", "retry"), ("network", "import"))
+
+
+def refuse_outside(args):
+    # --root leaves the sandbox and --cdp picks a real browser; argparse also takes prefixes (--roo) and --root=X
+    for a in args:
+        name = a.split("=")[0]
+        if len(name) > 2 and any(o.startswith(name) for o in ("--root", "--cdp")):
+            die(f"refused: {a} would point careeros outside the sandbox")
+    if args[:1] == ["py"]:  # `py -m careeros.cli ...` is the same CLI
+        if args[1:2] != ["-m"] or args[2:3] not in (["careeros"], ["careeros.cli"]):
+            return
+        args = args[3:]
+    if args and args[0].startswith("-") and args[0] not in ("-h", "--help"):
+        die(f"refused: put the command first, not {args[0]}")  # a leading option would hide it from the list below
+    hit = next((o for o in OUTSIDE if tuple(args[:len(o)]) == o), None)
+    if not hit and tuple(args[:2]) == ("outreach", "send") and ("--yes" in args or "--followup" in args):
+        hit = ("outreach", "send", "--yes")
+    if hit:
+        die(f"refused: `careeros {' '.join(hit)}` can reach outside the sandbox (real browser, mail, launchd or network)")
+
+
+def die(msg):
+    sys.exit(f"verify: {msg}")
+
+
+def python():
+    cands = [os.environ.get("CAREEROS_VENV"), REPO / ".venv"]
+    common = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                            capture_output=True, text=True).stdout.strip()
+    if common:
+        cands.append(Path(common).parent / ".venv")
+    for v in cands:
+        if v and (Path(v) / "bin" / "python").exists():
+            return str(Path(v) / "bin" / "python")
+    die('no venv: python3 -m venv .venv && .venv/bin/pip install -e ".[ui,test]", or set CAREEROS_VENV')
+
+
+def ev():
+    p = os.environ.get("CAREEROS_VERIFY_EV") or (POINTER.read_text().strip() if POINTER.exists() else "")
+    if not p or not Path(p).is_dir():
+        die("no sandbox; run `verify new` first")
+    return Path(p)
+
+
+def env(e):
+    browsers = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(Path.home() / "Library/Caches/ms-playwright")
+    return {"HOME": str(e / "home"), "CAREEROS_ROOT": str(e / "root"), "PYTHONPATH": f"{REPO}/src:{REPO}/tests",
+            "PATH": f"{e}/bin:/usr/bin:/bin", "TMPDIR": tempfile.gettempdir(), "LANG": "en_US.UTF-8",
+            "HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9", "NO_PROXY": "127.0.0.1,localhost",
+            "PYTHONDONTWRITEBYTECODE": "1", "CAREEROS_LATEX_OFFLINE": "1", "PLAYWRIGHT_BROWSERS_PATH": browsers,
+            "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring"}
+
+
+def run(e, argv, quiet=False):
+    """(exit code, combined output); everything is appended to $EV/transcript.txt."""
+    if not (e / "root").is_dir():
+        die("sandbox was cleaned; run `verify new`")
+    refuse_outside(argv)
+    head = [python()] + (argv[1:] if argv[:1] == ["py"] else ["-m", "careeros.cli", *argv])
+    r = subprocess.run(head, env=env(e), cwd=e / "root", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                       stdin=subprocess.DEVNULL, timeout=300)
+    with (e / "transcript.txt").open("a") as f:
+        f.write(f"$ {'python' if argv[:1] == ['py'] else 'careeros'} {' '.join(argv[1:] if argv[:1] == ['py'] else argv)}\n"
+                f"{r.stdout}[exit {r.returncode}]\n")
+    if not quiet:
+        sys.stdout.write(r.stdout)
+    return r.returncode, r.stdout
+
+
+def new(filled):
+    if os.environ.get("CAREEROS_VERIFY_EV"):
+        die("CAREEROS_VERIFY_EV pins an earlier run; unset it before `new`, or its old evidence would be reported")
+    BASE.mkdir(parents=True, exist_ok=True)
+    POINTER.unlink(missing_ok=True)  # a `new` that dies must not leave `path` naming the previous run
+    e = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=BASE))
+    for d in ("root", "home", "bin"):
+        (e / d).mkdir()
+    stub = e / "bin" / "claude"
+    stub.write_text(f'#!/bin/sh\necho "claude $*" >> "{e}/claude-calls.log"\nexit 1\n')
+    stub.chmod(0o755)
+    shutil.copytree(REPO / "templates", e / "root" / "templates", ignore=shutil.ignore_patterns("__pycache__"))
+    POINTER.write_text(str(e))
+    steps = [["init"], ["tracker", "init"]]
+    if filled:
+        steps.insert(1, ["py", "-c", "from conftest import personalize; from pathlib import Path; import os; "
+                                     "personalize(Path(os.environ['CAREEROS_ROOT']))"])
+    # paths.apply_cdp defaults to 127.0.0.1:9223, where the user's real apply browser listens: point it nowhere
+    steps.insert(1, ["py", "-c", "import os, yaml; p = 'config/pipeline.yaml'; c = yaml.safe_load(open(p)); "
+                     "c['paths'].update(apply_cdp='http://127.0.0.1:9', browser_profile=os.environ['HOME'] + '/chrome-apply'); "
+                     "yaml.safe_dump(c, open(p, 'w'), sort_keys=False)"])
+    for s in steps:
+        code, out = run(e, s, quiet=True)
+        if code:
+            die(f"setup step {s[:2]} failed:\n{out}")
+    print(f"EV={e}\nsandbox={e}/root (fictional candidate{', filled in' if filled else ''})")
+
+
+def seed(e, a):
+    if a.kind == "qa-job":
+        code = f'''
+import os, yaml; from pathlib import Path; from conftest import personalize_identity, FILLED_IDENTITY; from test_qa import make_job
+root = Path(os.environ["CAREEROS_ROOT"]); jd = make_job(root / "data")
+if not {a.example_identity!r}:
+    old = yaml.safe_load((root / "profile/master.yaml").read_text())["identity"]; personalize_identity(root)
+    for f in jd.iterdir():
+        t = f.read_text()
+        for k, v in FILLED_IDENTITY.items():
+            if old.get(k): t = t.replace(str(old[k]), str(v))
+        f.write_text(t)
+print(jd)
+'''
+    else:
+        if not a.id:
+            die(f"seed {a.kind} needs an ID")
+        o = {k: v for k, v in vars(a).items() if k in ("id", "company", "title", "url", "qa", "tier", "verdict")}
+        if a.kind == "job":
+            code = f"""
+import json; from careeros.config import Settings; from careeros.store import Store; from careeros.models import Posting
+o={o!r}; d=json.loads(open({str(REPO / 'tests/fixtures/example_posting.json')!r}).read())
+d.update(job_id=o['id'], source_slug='ledgerline', ats_job_id='7412093')
+if o['company']: d['company']=o['company']
+if o['title']: d['title']=o['title']
+if o['url']: d.update(url=o['url'], apply_url=o['url'])
+Store(Settings.load()).save_posting(Posting(**d)); print('seeded', o['id'])
+"""
+        else:
+            code = f"""
+import json; from careeros.config import Settings; from careeros.store import Store; from careeros.models import Posting
+o={o!r}; s=Store(Settings.load())
+s.save_posting(Posting(job_id=o['id'], company=o['company'] or 'Ledgerline', title=o['title'] or 'Backend Engineer',
+                       ats='greenhouse', url='https://boards.greenhouse.io/ledgerline/jobs/1'))
+jd=s.job_dir(o['id']); ok=o['qa']!='fail'
+(jd/'score.json').write_text(json.dumps({{'tier': o['tier']}}))
+(jd/'qa.json').write_text(json.dumps({{'pass': ok, 'deterministic': {{'pass': ok}}}}))
+(jd/'safety.json').write_text(json.dumps({{'verdict': o['verdict']}}))
+(jd/'fill_summary.json').write_text(json.dumps({{'filled': 5, 'failed': [], 'skipped': [], 'empty_required': []}}))
+s.set_status(o['id'], 'needs_review', 'staged'); print('staged', o['id'])
+"""
+    return run(e, ["py", "-c", code])[0]
+
+
+def ours(e):
+    f = e / "ui.pid"
+    if not f.exists():
+        return None
+    pid = f.read_text().strip()
+    out = subprocess.run(["lsof", "-nP", f"-iTCP:{PORT}", "-sTCP:LISTEN", "-t"], capture_output=True, text=True).stdout
+    return int(pid) if pid in out.split() else None
+
+
+def ui(e, action):
+    if action == "stop":
+        if pid := ours(e):
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(50):
+                if not ours(e):
+                    break
+                time.sleep(0.2)
+            print(f"stopped ui pid {pid}")
+        else:
+            print("no ui of ours is listening")
+        return 0
+    busy = subprocess.run(["lsof", "-nP", f"-iTCP:{PORT}", "-sTCP:LISTEN", "-t"], capture_output=True, text=True).stdout
+    if busy.strip():
+        die(f"port {PORT} is already in use (pid {busy.split()[0]}); not ours, not touching it")
+    log = (e / "server.log").open("a")
+    p = subprocess.Popen([python(), "-m", "careeros.cli", "ui", "--port", str(PORT), "--no-open", "--reindex"],
+                         env=env(e), cwd=e / "root", stdout=log, stderr=log, start_new_session=True)
+    (e / "ui.pid").write_text(str(p.pid))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for _ in range(100):
+        if p.poll() is not None:
+            break
+        try:
+            body = opener.open(f"http://127.0.0.1:{PORT}/api/health", timeout=1).read().decode()
+            if ours(e):
+                print(body)
+                return 0
+        except OSError:
+            pass
+        time.sleep(0.2)
+    die(f"ui did not come up; see {e}/server.log")
+
+
+def main():
+    argv = sys.argv[1:]
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "new":
+        return new("--filled" in rest)
+    e = ev()
+    if cmd == "path":
+        print(e)
+        return 0
+    if cmd == "co":
+        return run(e, rest)[0]
+    if cmd == "py":
+        return run(e, ["py", *rest])[0]
+    if cmd == "expect":
+        if len(rest) < 4 or rest[2] != "--":
+            die("usage: verify expect CODE TEXT -- ARGS...")
+        want, text, args = int(rest[0]), rest[1], rest[3:]
+        code, out = run(e, args, quiet=True)
+        ok = code == want and text in out
+        line = f"{'PASS' if ok else 'FAIL'} exit {code} (want {want}), text {text!r} {'found' if text in out else 'MISSING'}: {' '.join(args)[:120]}"
+        with (e / "results.txt").open("a") as f:
+            f.write(line + "\n")
+        print(line)
+        if not ok:
+            sys.stdout.write(out[-2000:])
+        return 0 if ok else 1
+    if cmd == "seed":
+        ap = argparse.ArgumentParser(prog="verify seed")
+        ap.add_argument("kind", choices=("job", "qa-job", "staged"))
+        ap.add_argument("id", nargs="?")
+        for f in ("company", "title", "url"):
+            ap.add_argument(f"--{f}")
+        ap.add_argument("--qa", default="pass", choices=("pass", "fail"))
+        ap.add_argument("--tier", default="B")
+        ap.add_argument("--verdict", default="pass")
+        ap.add_argument("--example-identity", action="store_true", help="qa-job: keep the untouched example name/email")
+        return seed(e, ap.parse_args(rest))
+    if cmd == "ui":
+        if rest not in (["start"], ["stop"]):
+            die("usage: verify ui start|stop")
+        return ui(e, rest[0])
+    if cmd == "clean":
+        ui(e, "stop")
+        for d in ("root", "home", "bin"):
+            shutil.rmtree(e / d, ignore_errors=True)
+        print(f"sandbox deleted; evidence kept in {e}")
+        return 0
+    die(f"unknown command {cmd}; see --help")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

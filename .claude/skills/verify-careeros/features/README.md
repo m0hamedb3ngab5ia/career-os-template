@@ -1,29 +1,18 @@
 # career-os verification map
 
-Maintained source for verifying user-facing behavior. Read it before driving, then use the feature file as the recipe.
-
-## Baseline preconditions
-
-- Pick mode (`user` default, `dev`; see `../SKILL.md`). Launch per `../SKILL.md` on port 8799 from the checkout under test, after `careeros init` (fictional candidate).
-- `claude` is NOT on the instance's PATH: LLM steps will fail fast (`doctor_failed`), by design.
-- Run Doctor; require our PID on 8799. Never drive port 8765 or any instance you did not start.
-- Evidence dir `$EV` exists (see SKILL.md Evidence).
-
-## Driving conventions
-
-- Prefer ARIA roles/names and visible text over CSS or coordinates. Dismiss the tour (`Skip tour`) on first load.
-- Dev mode: API writes need `X-CareerOS: 1`. Reads are open.
-- Start from the baseline state; undo mutations (or re-run cleanup) afterwards. Do not remove evidence.
-
-## Proof and skip reporting
-
-- Capture the user action and the resulting state; UI text plus a read-only API/disk view of the stored value.
-- Record feature ID and entry point with every artifact.
-- Report an unreachable path with the attempted command and unmet precondition. A skipped LLM or network step is "not proven", never "verified through another path".
+Maintained source for verifying user-facing behaviour: read the feature file, run its blocks as written from the repo root (`V` as in `../SKILL.md`; each file starts its own sandbox). Change a feature → update its file in the same PR. Each `verify expect` line that fails is either a product regression (report it) or a stale recipe (fix the file).
 
 ## Features
 
-- [Today](./today.md) to-do list and next step.
-- [Jobs](./jobs.md) table, selection, statuses (needs seeded postings).
-- [Apply fill](./apply-fill.md) stage a form in Chromium (documented, not provable offline).
+- [Find and score](./find-and-score.md) add postings, hard filters, scoring queue.
+- [Résumé and QA gate](./qa-gate.md) bullet shortlist, the deterministic half of `qa-review`.
+- [Prepare and submit](./apply-guards.md) fill plan, and every refusal between a job and a submit click.
+- [Tracking](./tracking.md) job status, tracker workbook, locks, action items.
+- [Digest and outreach](./digest-outreach.md) the email digest text and the draft-only send rules.
+- [Today](./today.md) web to-do list.
+- [Jobs](./jobs.md) web table and selection.
+- [Apply fill](./apply-fill.md) stages a form in the user's apply browser: not drivable.
 
+## Skip reporting
+
+A skipped LLM or network step is "not proven", never "verified through another path". Record feature and command with each artifact.
