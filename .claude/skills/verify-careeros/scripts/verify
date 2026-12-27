@@ -158,12 +158,25 @@ Store(Settings.load()).save_posting(Posting(**d)); print('seeded', o['id'])
 """
         else:
             code = f"""
-import json; from careeros.config import Settings; from careeros.store import Store; from careeros.models import Posting
+import json, tempfile, yaml; from pathlib import Path
+from careeros.config import Settings; from careeros.store import Store; from careeros.models import Posting
+from conftest import FILLED_IDENTITY, FILLED_IDS; from test_qa import make_job
 o={o!r}; s=Store(Settings.load())
-s.save_posting(Posting(job_id=o['id'], company=o['company'] or 'Ledgerline', title=o['title'] or 'Backend Engineer',
-                       ats='greenhouse', url='https://boards.greenhouse.io/ledgerline/jobs/1'))
+d=json.loads(open({str(REPO / 'tests/fixtures/example_posting.json')!r}).read())
+d.update(job_id=o['id'], ats='greenhouse', url='https://boards.greenhouse.io/ledgerline/jobs/1')
+d.update({{k: o[k] for k in ('company', 'title') if o[k]}})
+s.save_posting(Posting(**d))
 jd=s.job_dir(o['id']); ok=o['qa']!='fail'
-(jd/'score.json').write_text(json.dumps({{'tier': o['tier']}}))
+old = yaml.safe_load(open({str(REPO / 'examples/profile/master.yaml')!r}))['identity']
+for f in make_job(Path(tempfile.mkdtemp())).iterdir():  # résumé files that pass the QA re-run (needs `new --filled`)
+    if f.name != 'posting.json':
+        t = f.read_text()
+        for k, v in FILLED_IDENTITY.items():
+            if old.get(k): t = t.replace(str(old[k]), str(v))
+        for k, v in FILLED_IDS.items(): t = t.replace(k + '.', v + '.').replace('"' + k + '"', '"' + v + '"')
+        (jd/f.name).write_text(t.replace('Ledgerline', o['company'] or 'Ledgerline'))
+sc = json.loads((jd/'score.json').read_text())
+(jd/'score.json').write_text(json.dumps({{**sc, 'tier': o['tier'], 'fit': 80}}))
 (jd/'qa.json').write_text(json.dumps({{'pass': ok, 'deterministic': {{'pass': ok}}}}))
 (jd/'safety.json').write_text(json.dumps({{'verdict': o['verdict']}}))
 (jd/'fill_summary.json').write_text(json.dumps({{'filled': 5, 'failed': [], 'skipped': [], 'empty_required': []}}))

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
 
@@ -41,9 +41,23 @@ def parse_url(url: str) -> tuple[str, str, str]:
     return "manual", "", ""
 
 
+def _refuse_linkedin(url: str) -> None:
+    host = (urlparse(url).hostname or "").lower().rstrip(".")
+    if re.search(r"(^|\.)(linkedin\.[a-z.]+|lnkd\.in)$", host):
+        raise ImportError_("LinkedIn is never opened by career-os (nothing was fetched from it): give the posting's link on "
+                           "the company's own site, or add it by title and company with `job add --from-alert`")
+
+
 def _get_html(url: str) -> str:
     try:
-        r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT)
+        for _ in range(10):  # redirects by hand: a short link may lead to LinkedIn
+            _refuse_linkedin(url)
+            r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT, allow_redirects=False)
+            if not r.is_redirect:
+                break
+            url = urljoin(url, r.headers["location"])
+        else:
+            raise ImportError_(f"could not fetch {url}: too many redirects")
         r.raise_for_status()
         return r.text
     except requests.RequestException as e:
@@ -60,6 +74,7 @@ def _store(settings: Settings, p: Posting) -> dict[str, Any]:
 
 
 def add_url(settings: Settings, url: str) -> dict[str, Any]:
+    _refuse_linkedin(url)
     ats, slug, ats_id = parse_url(url)
     if ats == "handshake":
         raise ImportError_("Handshake pages need the signed-in browser: open it in the apply browser, "

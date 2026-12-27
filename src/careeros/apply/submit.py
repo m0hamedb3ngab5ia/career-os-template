@@ -6,6 +6,7 @@ import json
 import re
 import time
 from contextlib import contextmanager
+from datetime import date
 from typing import Any, Callable, Iterator
 
 from careeros.apply import browser
@@ -36,6 +37,21 @@ class Refused(Exception):
         self.reason, self.code = reason, code
 
 
+def _volume_gates(store: Store, job_id: str) -> None:
+    """Today's apply cap and the per-company gate: the same two checks apply-job runs before a click."""
+    from careeros.company_policy import Policy, gate, load_records
+    from careeros.runs.policy import cap_status
+
+    records = load_records(store.settings)
+    cap = cap_status(store.settings.targets, records, date.today())
+    if cap["reached"]:
+        raise Refused(f"daily cap reached ({cap['applied']}/{cap['cap']} applications today); submit tomorrow or raise "
+                      "volume.max_applications_per_day in targets.yaml")
+    g = gate(job_id, records=records, policy=Policy.from_settings(store.settings))
+    if not g["allowed"]:
+        raise Refused(f"company gate: {g['reason']} ({g['detail']})")
+
+
 def preflight(store: Store, job_id: str, approved: str, cdp: str, get: Callable[[str], Any] | None = None,
               override: str | None = None) -> dict[str, Any]:
     """Every check before a click, in order; returns the staged tab record (application.json) or raises Refused.
@@ -50,6 +66,13 @@ def preflight(store: Store, job_id: str, approved: str, cdp: str, get: Callable[
     qa = store._read(job_id, "qa.json") or {}
     if not (qa.get("pass") is True and (qa.get("deterministic") or {}).get("pass") is True):
         raise Refused("qa not passed (qa.json pass and deterministic.pass must be true); never bypass qa-review")
+    from careeros.qa import run_deterministic  # the saved verdict is only as good as the files are unchanged since
+
+    now = run_deterministic(jd, store.settings.root, outreach=False)
+    if now.get("pass") is not True:
+        raise Refused(f"qa fails now, whatever qa.json says: {'; '.join(now.get('fail_reasons') or [])[:300]}; "
+                      "run qa-review again")
+    _volume_gates(store, job_id)
     tier = override if str(override or "").upper() in ("A", "B", "C") else (store._read(job_id, "score.json") or {}).get("tier")
     verdict = (store._read(job_id, "safety.json") or {}).get("verdict")
     if verdict in ("block", "skip"):
