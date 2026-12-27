@@ -202,7 +202,10 @@ value the helper did not return.
    runs `careeros job status <job_id> applied --lock-token <token>`, the snapshot is frozen then (reason `assisted_stop`, with
    the values recorded here), so do not freeze on this path.
 4. Auto-submit: `s.mark_submit_clicked(job_dir)` (writes `submit_clicked: true` to `apply_session.json`
-   before anything else; it raises if any earlier session already clicked), then one click on the submit control from adapters.md.
+   first; it raises if any earlier session already clicked, or if QA fails on the files as they are now, today's cap
+   is reached or the company gate blocks). If it raises, nothing was clicked: do not click. Screenshot,
+   `s.finish("needs_review", reason=<its message>)`, Action Item type `review` with that message, status needs_review,
+   go to 7. Never catch it and go on. Only when it returns: one click on the submit control from adapters.md.
 5. Wait and poll for a success signal (adapters.md "Success detection", up to 20 s).
    - Success: screenshot → `s.shot(..., "confirmation")`; `s.finish("submitted", confirmation_text=...)`;
      freeze what went out: `from careeros.apply.snapshot import freeze; freeze(job_dir, session=s)`

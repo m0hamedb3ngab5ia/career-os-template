@@ -211,6 +211,12 @@ def test_apply_job_persists_submit_before_clicking_and_refuses_reruns():
     assert 0 <= text.rfind("s.mark_submit_clicked(job_dir)", 0, click) < click
 
 
+def test_apply_job_says_what_to_do_when_the_click_guard_refuses():
+    text = _skill("apply-job")
+    guard = text.index("s.mark_submit_clicked(job_dir)")
+    assert "nothing was clicked" in text[guard:text.index("one click on the submit control")]
+
+
 def test_apply_job_reads_override_via_cli_and_allows_tier_a_staging():
     text = _skill("apply-job")
     assert "careeros tracker show <job_id> --json" in text
