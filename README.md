@@ -1,3 +1,5 @@
+> ⭐ **If career-os helps you, please leave a star.** It helps other job seekers find it.
+
 # career-os
 
 Job-search automation for one person. It finds postings on public job boards, scores them against your
