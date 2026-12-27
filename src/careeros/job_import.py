@@ -60,6 +60,10 @@ def _store(settings: Settings, p: Posting) -> dict[str, Any]:
 
 
 def add_url(settings: Settings, url: str) -> dict[str, Any]:
+    host = (urlparse(url).hostname or "").lower()
+    if host in ("linkedin.com", "lnkd.in") or host.endswith(".linkedin.com"):
+        raise ImportError_("LinkedIn is never opened by career-os (nothing was fetched): give the posting's link on the "
+                           "company's own site, or add it by title and company with `job add --from-alert`")
     ats, slug, ats_id = parse_url(url)
     if ats == "handshake":
         raise ImportError_("Handshake pages need the signed-in browser: open it in the apply browser, "

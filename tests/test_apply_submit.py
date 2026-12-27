@@ -18,12 +18,20 @@ WORDS = "yes submit Acme"
 LIVE = [{"id": "T1", "type": "page", "url": "https://job-boards.example/acme/jobs/1"}]
 
 
+@pytest.fixture(autouse=True)
+def qa_now(monkeypatch):
+    """What the QA re-run says; these jobs have no résumé files. test_reruns_the_real_qa uses the real one."""
+    now = {"pass": True, "fail_reasons": []}
+    monkeypatch.setattr("careeros.qa.run_deterministic", lambda jd, root=None: now)
+    return now
+
+
 def _staged(settings, *, tier="B", qa=True, det=True, verdict="pass", ats="greenhouse", status="needs_review",
             summary=None):
     store = Store(settings)
     store.save_posting(Posting(job_id=JID, company="Acme", title="SWE", ats=ats, url="https://job-boards.example/a"))
     jd = store.job_dir(JID)
-    (jd / "score.json").write_text(json.dumps({"tier": tier}))
+    (jd / "score.json").write_text(json.dumps({"tier": tier, "category": "swe_backend", "fit": 80}))
     (jd / "qa.json").write_text(json.dumps({"pass": qa, "deterministic": {"pass": det}}))
     if verdict:
         (jd / "safety.json").write_text(json.dumps({"verdict": verdict}))
@@ -78,6 +86,44 @@ def test_refuses_missing_qa(settings):
     store, jd = _staged(settings)
     (jd / "qa.json").unlink()
     with pytest.raises(submit.Refused, match="qa"):
+        _pre(store)
+
+
+def test_refuses_when_qa_fails_now_though_qa_json_passed(settings, qa_now):
+    store, _ = _staged(settings)
+    qa_now.update({"pass": False, "fail_reasons": ["number_audit: orphan numbers: 9"]})
+    with pytest.raises(submit.Refused, match="qa fails now.*orphan numbers: 9"):
+        _pre(store)
+
+
+def test_reruns_the_real_qa(settings, monkeypatch):
+    monkeypatch.undo()  # drop qa_now: this job has no résumé, so the real check must fail
+    store, _ = _staged(settings)
+    with pytest.raises(submit.Refused, match="qa fails now.*resume_present"):
+        _pre(store)
+
+
+def _applied_today(store, jid, company):
+    store.save_posting(Posting(job_id=jid, company=company, title="SWE", ats="greenhouse", url=f"https://x.example/{jid}"))
+    (store.job_dir(jid) / "score.json").write_text(json.dumps({"tier": "B", "category": "swe_backend", "fit": 80}))
+    store.set_status(jid, "applied", "sent")
+
+
+def test_refuses_at_the_daily_cap(settings):
+    store, _ = _staged(settings)
+    settings.targets["volume"].update(max_applications_per_day=1, season_multiplier={})
+    assert _pre(store)["tab_id"] == "T1"
+    _applied_today(store, "other1", "Globex")
+    with pytest.raises(submit.Refused, match=r"daily cap reached \(1/1"):
+        _pre(store)
+
+
+def test_refuses_when_the_company_gate_blocks(settings):
+    store, _ = _staged(settings)
+    settings.targets["volume"].update(max_applications_per_day=50, season_multiplier={}, max_per_company_per_90_days=1)
+    assert _pre(store)["tab_id"] == "T1"
+    _applied_today(store, "other1", "Acme")
+    with pytest.raises(submit.Refused, match="company gate: company_cap"):
         _pre(store)
 
 

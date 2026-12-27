@@ -129,3 +129,11 @@ def test_handshake_alert_maps_to_scout_job_url(settings):
                                   "url": "https://app.joinhandshake.com/stu/jobs/9876543?ref=email"}])[0]
     p = Store(settings).load_posting(r["job_id"])
     assert (p.ats, p.ats_job_id, p.url) == ("handshake", "9876543", JOB_URL.format(id="9876543"))
+
+
+@pytest.mark.parametrize("url", ["https://www.linkedin.com/jobs/view/42", "https://linkedin.com/jobs/view/42",
+                                 "https://uk.LinkedIn.com/jobs/view/42", "https://lnkd.in/abc"])
+def test_linkedin_link_is_refused_without_fetching(settings, monkeypatch, url):
+    monkeypatch.setattr(ji.requests, "get", lambda *a, **k: pytest.fail("fetched LinkedIn"))
+    with pytest.raises(ji.ImportError_, match="LinkedIn is never opened"):
+        ji.add_url(settings, url)

@@ -31,6 +31,7 @@ $V expect 0 "needs description" -- run score --dry-run
 $V expect 0 "Initrode" -- jobs list
 grep 'title_senior' $EV/root/data/jobs/senior-1/score.json   # written by job filters
 grep -h '"url"' $EV/root/data/jobs/*/posting.json | grep linkedin   # tracking query stripped
+$V expect 1 "LinkedIn is never opened" -- job add https://www.linkedin.com/jobs/view/42
 $V clean
 ```
 

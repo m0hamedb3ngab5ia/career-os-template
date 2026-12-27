@@ -36,6 +36,19 @@ $V expect 2 "qa not passed" -- apply submit qa-bad --approved "yes submit it"
 $V expect 3 "safety verdict block" -- apply submit blocked-1 --approved "yes submit it"
 $V expect 2 "--approved is empty" -- apply submit ok-1 --approved "  "
 $V expect 2 "needs the user's yes" -- apply submit ok-1 --auto
+# the résumé changed after QA passed: qa.json still says pass, the re-run does not
+$V seed staged stale-1
+sed -i '' 's/2 million events/9 million events/' $EV/root/data/jobs/stale-1/resume.txt
+grep -q '"pass": true' $EV/root/data/jobs/stale-1/qa.json
+$V expect 2 "orphan numbers: 9" -- apply submit stale-1 --approved "yes submit it"
+# company gate, then the daily cap: one application already sent today
+$V seed staged gate-1 --company Hooli
+$V seed job sent-1 --company Hooli
+$V co job status sent-1 applied
+sed -i '' 's/max_per_company_per_90_days: .*/max_per_company_per_90_days: 1/' $EV/root/config/targets.yaml
+$V expect 2 "company gate: company_cap" -- apply submit gate-1 --approved "yes submit it"
+sed -i '' 's/max_applications_per_day: .*/max_applications_per_day: 1/' $EV/root/config/targets.yaml
+$V expect 2 "daily cap reached (1/1" -- apply submit ok-1 --approved "yes submit it"
 # never twice: record one click the way apply-job does, then reset the status by hand and try again
 $V expect 0 "submit already clicked" -- py -c 'from careeros.config import Settings; from careeros.store import Store; from careeros.apply.session import ApplySession as A
 jd=Store(Settings.load()).job_dir("twice-1"); A("twice-1","greenhouse",auto_submit=True).mark_submit_clicked(jd)
@@ -60,4 +73,4 @@ Proof: PASS lines; no refused job got an `apply_session.json` (a preflight refus
 
 - `apply fill`, the click itself and the confirmation page are not proven (see `apply-fill.md`).
 - `seed staged` writes `qa.json`, `safety.json` and `fill_summary.json` by hand: it tests the gate's reaction to them, not how they are produced.
-- `apply submit` reads the recorded `qa.json`; it does not re-run `careeros.qa`, and does not check the daily cap or company gate (`run cap --check`, `company gate` do: run them in chat first).
+- `apply submit` re-runs `careeros.qa` and checks the daily cap and the company gate itself, after the saved `qa.json`.
